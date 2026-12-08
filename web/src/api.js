@@ -4,7 +4,7 @@ export const MOCK = import.meta.env.VITE_MOCK === '1'
 
 export const MOCK_CARDS = [
   {
-    id: 'jarvis-assistant', group: 'personal', path: 'C:\\Users\\hp\\Desktop\\Projects\\jarvis-assistant',
+    id: 'jarvis-assistant', group: 'personal', path: 'C:\\Users\\you\\Projects\\jarvis-assistant',
     status: 'running', session_id: 'a91f3c2e-0000', last_event_at: '2026-12-08T10:14:03Z', waiting_on: null,
     step: { goal: 'Voice assistant that runs offline', current: '2/5 — Wake-word listener',
       next: ['Hook up speech-to-text', 'Intent router'], blockers: [] },
@@ -14,7 +14,7 @@ export const MOCK_CARDS = [
     resume_command: 'claude --resume a91f3c2e-0000',
   },
   {
-    id: 'random-forests', group: 'personal', path: 'C:\\Users\\hp\\Desktop\\Projects\\random-forests',
+    id: 'random-forests', group: 'personal', path: 'C:\\Users\\you\\Projects\\random-forests',
     status: 'needs_you', session_id: '3c07b1d4-0000', last_event_at: '2026-12-08T10:12:40Z',
     waiting_on: 'Approve: run pytest -x (Bash)',
     step: { goal: null, current: '4/6 — Bootstrap sampling', next: ['Feature bagging', 'Benchmark vs sklearn'], blockers: [] },
@@ -22,7 +22,7 @@ export const MOCK_CARDS = [
     resume_command: 'claude --resume 3c07b1d4-0000',
   },
   {
-    id: 'client-api', group: 'professional', path: 'C:\\Users\\hp\\Desktop\\Projects\\client-api',
+    id: 'client-api', group: 'professional', path: 'C:\\Users\\you\\Projects\\client-api',
     status: 'running', session_id: 'e5d2a7f0-0000', last_event_at: '2026-12-08T10:13:55Z', waiting_on: null,
     step: { goal: null, current: '1/3 — Auth middleware', next: ['Rate limiting', 'OpenAPI docs'], blockers: [] },
     editing: ['app/middleware/auth.ts'],
@@ -31,7 +31,7 @@ export const MOCK_CARDS = [
     resume_command: 'claude --resume e5d2a7f0-0000',
   },
   {
-    id: 'expense-tracker', group: 'personal', path: 'C:\\Users\\hp\\Desktop\\Projects\\expense-tracker',
+    id: 'expense-tracker', group: 'personal', path: 'C:\\Users\\you\\Projects\\expense-tracker',
     status: 'idle', session_id: '05de9a11-0000', last_event_at: '2026-12-06T18:02:11Z', waiting_on: null,
     step: { goal: null, current: '3/4 — Auto-categorization', next: [], blockers: ['Need labelled sample transactions'] },
     editing: [], subagents: [], tokens_today: 0, cache_read_today: 0, context_pct: null,

@@ -19,8 +19,8 @@ watchdog thread (STATUS.md + ~/.claude/projects/**/*.jsonl) ──► asyncio qu
 
 ```json
 [
-  {"id": "jarvis-assistant", "path": "C:\\Users\\hp\\Desktop\\Projects\\jarvis-assistant", "group": "personal"},
-  {"id": "client-api",       "path": "C:\\Users\\hp\\Desktop\\Projects\\client-api",       "group": "professional"}
+  {"id": "jarvis-assistant", "path": "C:\\Users\\you\\Projects\\jarvis-assistant", "group": "personal"},
+  {"id": "client-api",       "path": "C:\\Users\\you\\Projects\\client-api",       "group": "professional"}
 ]
 ```
 A hook or jsonl line belongs to a project when its `cwd` equals the project `path` or is inside it. The comparison is case-insensitive and treats `\` and `/` alike. Anything else is ignored.
@@ -145,7 +145,7 @@ Body: the raw Claude hook payload (§2). Response: `204` **always**, even for ba
   {
     "id": "jarvis-assistant",
     "group": "personal",
-    "path": "C:\\Users\\hp\\Desktop\\Projects\\jarvis-assistant",
+    "path": "C:\\Users\\you\\Projects\\jarvis-assistant",
     "status": "running",
     "session_id": "a91f3c2e-…",
     "last_event_at": "2026-12-08T10:14:03Z",

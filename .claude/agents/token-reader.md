@@ -13,7 +13,7 @@ Tests (server/tokens/tests/): dedupe, subagent flag, half-written last line, con
 ## Rules (all subagents)
 - Build ONLY against `docs/api.md` (read it first, fully). If the contract is wrong or unclear, stop and report it. Never edit it.
 - Touch ONLY your own folder. `docs/`, `.gitignore`, `requirements.txt`, `projects*.json` and other root files belong to the main agent.
-- Python: use `C:/Users/hp/Desktop/Projects/mission-control/.venv/Scripts/python.exe` (fastapi, uvicorn, watchdog, pytest, httpx are installed). Ask the main agent before adding any other dependency.
+- Python: use `.venv/Scripts/python.exe (in the repo root)` (fastapi, uvicorn, watchdog, pytest, httpx are installed). Ask the main agent before adding any other dependency.
 - `server` is a namespace package: never create `server/__init__.py`. Run Python tests from your worktree root with `<venv python> -m pytest`.
 - Everything stays local: bind 127.0.0.1 only, no outbound network calls, no telemetry.
 - Keep it small: personal project, no extra services, no abstractions nobody asked for. One-line comments only where the why is not obvious.

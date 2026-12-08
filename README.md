@@ -1,4 +1,4 @@
-# 🛰️ Mission Control
+# Mission Control
 
 **One local dashboard for every Claude Code session you have running.**
 
@@ -6,24 +6,24 @@ Running Claude Code in several projects at once? Mission Control shows all of th
 
 ![Mission Control dashboard](docs/screenshot.png)
 
-> 🔒 **100% local.** The server listens only on `127.0.0.1`, makes no outbound calls, has no telemetry, and refuses requests from other websites. Your code and conversations never leave your machine.
+> **100% local.** The server listens only on `127.0.0.1`, makes no outbound calls, has no telemetry, and refuses requests from other websites. Your code and conversations never leave your machine.
 
 ---
 
-## ✨ Highlights
+## Highlights
 
 | | |
 |---|---|
-| 🟢 **Live status** | Each project shows **RUNNING**, **NEEDS YOU** (with the exact permission request it's waiting on) or **IDLE**, updated instantly over a WebSocket. |
-| 🧭 **Where am I?** | Current step, next steps and blockers come from a tiny `STATUS.md` in each project, which Claude keeps up to date for you. |
-| ✏️ **Editing now** | The files Claude is changing in its current turn. |
-| 🤖 **Subagents** | Which subagents are running right now, and of what type. |
-| 📊 **Tokens & context** | Tokens used today per project and a context-window bar, read straight from Claude Code's own transcripts. |
-| ▶️ **Resume** | One click copies `claude --resume <session-id>` for that project. |
-| 🗂️ **Personal / Professional** | The sidebar groups your projects, just like your life. |
-| 🪶 **Never slows Claude down** | The hook is fire-and-forget: 1-second timeout, always exits 0, and the server replies before doing any work. |
+| **Live status** | Each project shows **RUNNING**, **NEEDS YOU** (with the exact permission request it's waiting on) or **IDLE**, updated instantly over a WebSocket. |
+| **Where am I?** | Current step, next steps and blockers come from a tiny `STATUS.md` in each project, which Claude keeps up to date for you. |
+| **Editing now** | The files Claude is changing in its current turn. |
+| **Subagents** | Which subagents are running right now, and of what type. |
+| **Tokens & context** | Tokens used today per project and a context-window bar, read straight from Claude Code's own transcripts. |
+| **Resume** | One click copies `claude --resume <session-id>` for that project. |
+| **Personal / Professional** | The sidebar groups your projects, just like your life. |
+| **Never slows Claude down** | The hook is fire-and-forget: 1-second timeout, always exits 0, and the server replies before doing any work. |
 
-## 🧠 How it works
+## How it works
 
 ```
 Claude Code ──hook (curl, 1 s timeout)──► FastAPI server ──► SQLite (WAL) ──► WebSocket ──► React dashboard
@@ -41,7 +41,7 @@ One Python process. No Docker, no Redis, no cloud. The full contract (database t
 
 ---
 
-## 🚀 Setup (about 5 minutes)
+## Setup (about 5 minutes)
 
 ### 1. Requirements
 - **Python 3.11+**, **Node.js 18+**, **Git**
@@ -88,7 +88,7 @@ Open `~/.claude/settings.json` (on Windows: `C:\Users\<you>\.claude\settings.jso
   }
 }
 ```
-💡 Back up `settings.json` first. When the dashboard isn't running, the hook fails instantly and silently, so it's safe to leave installed.
+**Tip:** back up `settings.json` first. When the dashboard isn't running, the hook fails instantly and silently, so it's safe to leave installed.
 
 ### 4. Add your projects
 Run this once per project (use `--group personal` or `--group professional`):
@@ -104,20 +104,20 @@ It does three things, and running it twice changes nothing:
 ```powershell
 .venv\Scripts\python.exe -m uvicorn server.app:app --host 127.0.0.1 --port 4820
 ```
-Open **http://127.0.0.1:4820** 🎉
+Open **http://127.0.0.1:4820**
 
-> 🪟 On Windows, the `multi claude/` folder contains a **Mission Control** shortcut you can double-click to open the dashboard once the server is running.
+> On Windows, double-click **Mission Control.url** (in the repo root, and also in `multi claude/`) to open the dashboard once the server is running.
 
 ---
 
-## 🕹️ Daily use
+## Daily use
 
 1. Start the server (step 5).
 2. Work in your projects with Claude Code as usual, as many at once as you like.
 3. Glance at the dashboard:
-   - 🟢 **RUNNING**: Claude is working.
-   - 🟠 **NEEDS YOU**: Claude is waiting for a permission or an answer; the card shows exactly what it's waiting on.
-   - ⚪ **IDLE**: the turn finished, or nothing has happened for 30 minutes.
+   - **RUNNING**: Claude is working.
+   - **NEEDS YOU**: Claude is waiting for a permission or an answer; the card shows exactly what it's waiting on.
+   - **IDLE**: the turn finished, or nothing has happened for 30 minutes.
 4. Click **Open session** to copy the resume command, then paste it in a terminal opened in that project.
 
 ### The `STATUS.md` format
@@ -135,11 +135,11 @@ Voice assistant that runs offline.
 ```
 Edit it by hand any time. The card updates within a second.
 
-> ℹ️ **NEEDS YOU** comes from Claude Code's permission prompts. If you run Claude with `--permission-mode bypassPermissions`, it never asks, so that state never appears.
+> **NEEDS YOU** comes from Claude Code's permission prompts. If you run Claude with `--permission-mode bypassPermissions`, it never asks, so that state never appears.
 
 ---
 
-## 🗂️ Project structure
+## Project structure
 
 ```
 mission-control/
@@ -151,13 +151,13 @@ mission-control/
 └── multi claude/      shortcut to the local web app
 ```
 
-## 🧪 Tests
+## Tests
 ```powershell
 .venv\Scripts\python.exe -m pytest -q
 cd web; npm test
 ```
 
-## 🛠️ Troubleshooting
+## Troubleshooting
 
 | Problem | Fix |
 |---|---|
@@ -166,12 +166,12 @@ cd web; npm test
 | A project never turns RUNNING | Check the hook block is in `~/.claude/settings.json` and that Claude was started inside the registered folder. |
 | Tokens look low | "Tokens today" leaves out cache reads, which are shown separately as `cache_read_today` in the API. |
 
-## 🗺️ Roadmap
+## Roadmap
 - [ ] Click a card to open a terminal tab with the session resumed
 - [ ] Token usage view (per project, per day)
 - [ ] Event log view
 
-## 🏗️ How it was built
+## How it was built
 The whole thing was built with **Claude Code** itself. The main agent wrote the contract (`docs/api.md`), then four subagents built the backend, token reader, frontend and status kit **in parallel**, each in its own git worktree. A separate reviewer subagent that wrote no code audited the result, and the main agent fixed what it found.
 
 ---
