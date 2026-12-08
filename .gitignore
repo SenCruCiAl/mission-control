@@ -1,0 +1,9 @@
+ref/
+node_modules/
+__pycache__/
+*.db
+*.db-wal
+*.db-shm
+.venv/
+dist/
+projects.json
