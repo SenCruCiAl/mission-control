@@ -1,0 +1,1 @@
+{"type": "assistant", "sessionId": "sess1", "cwd": "/fake/proj", "isSidechain": false, "timestamp": "2026-12-08T10:00:00Z", "message": {"id": "msg_1", "model": "claude-opus[1m]", "usage": {"input_tokens": 0, "output_tokens": 5, "cache_read_input_tokens": 100000, "cache_creation_input_tokens": 0}}}
