@@ -1,0 +1,6 @@
+fastapi
+uvicorn
+watchdog
+# tests only
+pytest
+httpx
