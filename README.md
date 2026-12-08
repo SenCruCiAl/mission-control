@@ -1,37 +1,178 @@
-# Mission Control
+# 🛰️ Mission Control
 
-A local dashboard for all my Claude Code projects: live status (running / needs you / idle), current step from each project's `STATUS.md`, files being edited, running subagents, tokens today and context %.
+**One local dashboard for every Claude Code session you have running.**
 
-**App link (when the server is running): http://127.0.0.1:4820**
+Running Claude Code in several projects at once? Mission Control shows all of them side by side: which one is working, which one is **waiting for your approval**, what step each project is on, which files are being edited right now, which subagents are running, and how many tokens you've used today.
 
-Everything stays on this machine: the server only listens on 127.0.0.1 and makes no outbound calls.
+![Mission Control dashboard](docs/screenshot.png)
 
-## Run
+> 🔒 **100% local.** The server listens only on `127.0.0.1`, makes no outbound calls, has no telemetry, and refuses requests from other websites. Your code and conversations never leave your machine.
 
-```powershell
+---
+
+## ✨ Highlights
+
+| | |
+|---|---|
+| 🟢 **Live status** | Each project shows **RUNNING**, **NEEDS YOU** (with the exact permission request it's waiting on) or **IDLE**, updated instantly over a WebSocket. |
+| 🧭 **Where am I?** | Current step, next steps and blockers come from a tiny `STATUS.md` in each project, which Claude keeps up to date for you. |
+| ✏️ **Editing now** | The files Claude is changing in its current turn. |
+| 🤖 **Subagents** | Which subagents are running right now, and of what type. |
+| 📊 **Tokens & context** | Tokens used today per project and a context-window bar, read straight from Claude Code's own transcripts. |
+| ▶️ **Resume** | One click copies `claude --resume <session-id>` for that project. |
+| 🗂️ **Personal / Professional** | The sidebar groups your projects, just like your life. |
+| 🪶 **Never slows Claude down** | The hook is fire-and-forget: 1-second timeout, always exits 0, and the server replies before doing any work. |
+
+## 🧠 How it works
+
+```
+Claude Code ──hook (curl, 1 s timeout)──► FastAPI server ──► SQLite (WAL) ──► WebSocket ──► React dashboard
+                                              ▲
+      watchdog thread: STATUS.md files + ~/.claude/projects/**/*.jsonl (tokens)
+```
+
+| Data | Comes from |
+|---|---|
+| Status, files being edited, subagents | Claude Code **hooks** → local server → SQLite |
+| Current step / next steps / blockers | `STATUS.md` in each project |
+| Tokens today, context % | Claude Code's transcripts in `~/.claude/projects/` |
+
+One Python process. No Docker, no Redis, no cloud. The full contract (database tables, endpoints, rules) is in [`docs/api.md`](docs/api.md).
+
+---
+
+## 🚀 Setup (about 5 minutes)
+
+### 1. Requirements
+- **Python 3.11+**, **Node.js 18+**, **Git**
+- **Claude Code** installed (`claude --version`)
+- `curl` (built into Windows 10/11, macOS and Linux)
+
+### 2. Get the code and install
+```bash
+git clone https://github.com/SenCruCiAl/mission-control.git
+cd mission-control
 python -m venv .venv
+```
+**Windows**
+```powershell
 .venv\Scripts\python.exe -m pip install -r requirements.txt
-cd web; npm install; npm run build; cd ..
+```
+**macOS / Linux**
+```bash
+.venv/bin/python -m pip install -r requirements.txt
+```
+Then build the web app (once, and again after you change anything in `web/`):
+```bash
+cd web
+npm install
+npm run build
+cd ..
+```
+
+### 3. Connect Claude Code (the hook)
+Open `~/.claude/settings.json` (on Windows: `C:\Users\<you>\.claude\settings.json`) and add this `hooks` block. If you already have a `hooks` section, merge these events into it.
+
+```json
+{
+  "hooks": {
+    "SessionStart":     [{ "hooks": [{ "type": "command", "timeout": 3, "command": "curl -s -m 1 -H \"Content-Type: application/json\" --data-binary @- http://127.0.0.1:4820/hook >/dev/null 2>&1; exit 0" }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "timeout": 3, "command": "curl -s -m 1 -H \"Content-Type: application/json\" --data-binary @- http://127.0.0.1:4820/hook >/dev/null 2>&1; exit 0" }] }],
+    "PreToolUse":       [{ "matcher": "*", "hooks": [{ "type": "command", "timeout": 3, "command": "curl -s -m 1 -H \"Content-Type: application/json\" --data-binary @- http://127.0.0.1:4820/hook >/dev/null 2>&1; exit 0" }] }],
+    "PostToolUse":      [{ "matcher": "*", "hooks": [{ "type": "command", "timeout": 3, "command": "curl -s -m 1 -H \"Content-Type: application/json\" --data-binary @- http://127.0.0.1:4820/hook >/dev/null 2>&1; exit 0" }] }],
+    "Notification":     [{ "hooks": [{ "type": "command", "timeout": 3, "command": "curl -s -m 1 -H \"Content-Type: application/json\" --data-binary @- http://127.0.0.1:4820/hook >/dev/null 2>&1; exit 0" }] }],
+    "SubagentStart":    [{ "hooks": [{ "type": "command", "timeout": 3, "command": "curl -s -m 1 -H \"Content-Type: application/json\" --data-binary @- http://127.0.0.1:4820/hook >/dev/null 2>&1; exit 0" }] }],
+    "SubagentStop":     [{ "hooks": [{ "type": "command", "timeout": 3, "command": "curl -s -m 1 -H \"Content-Type: application/json\" --data-binary @- http://127.0.0.1:4820/hook >/dev/null 2>&1; exit 0" }] }],
+    "Stop":             [{ "hooks": [{ "type": "command", "timeout": 3, "command": "curl -s -m 1 -H \"Content-Type: application/json\" --data-binary @- http://127.0.0.1:4820/hook >/dev/null 2>&1; exit 0" }] }],
+    "SessionEnd":       [{ "hooks": [{ "type": "command", "timeout": 3, "command": "curl -s -m 1 -H \"Content-Type: application/json\" --data-binary @- http://127.0.0.1:4820/hook >/dev/null 2>&1; exit 0" }] }]
+  }
+}
+```
+💡 Back up `settings.json` first. When the dashboard isn't running, the hook fails instantly and silently, so it's safe to leave installed.
+
+### 4. Add your projects
+Run this once per project (use `--group personal` or `--group professional`):
+```powershell
+.venv\Scripts\python.exe kit\add-project.py C:\path\to\my-project --group personal
+```
+It does three things, and running it twice changes nothing:
+1. creates `STATUS.md` in the project (never overwrites an existing one),
+2. adds one rule to the project's `CLAUDE.md` so Claude keeps `STATUS.md` up to date,
+3. registers the project in `projects.json` (git-ignored, because it holds your paths).
+
+### 5. Start it
+```powershell
 .venv\Scripts\python.exe -m uvicorn server.app:app --host 127.0.0.1 --port 4820
 ```
-Then open http://127.0.0.1:4820.
+Open **http://127.0.0.1:4820** 🎉
 
-## Add a project
+> 🪟 On Windows, the `multi claude/` folder contains a **Mission Control** shortcut you can double-click to open the dashboard once the server is running.
 
-```powershell
-.venv\Scripts\python.exe kit\add-project.py C:\path\to\project --group personal
+---
+
+## 🕹️ Daily use
+
+1. Start the server (step 5).
+2. Work in your projects with Claude Code as usual, as many at once as you like.
+3. Glance at the dashboard:
+   - 🟢 **RUNNING**: Claude is working.
+   - 🟠 **NEEDS YOU**: Claude is waiting for a permission or an answer; the card shows exactly what it's waiting on.
+   - ⚪ **IDLE**: the turn finished, or nothing has happened for 30 minutes.
+4. Click **Open session** to copy the resume command, then paste it in a terminal opened in that project.
+
+### The `STATUS.md` format
+```markdown
+# STATUS
+## Goal
+Voice assistant that runs offline.
+## Current step
+2/5 — Wake-word listener
+## Next steps
+- Hook up speech-to-text
+- Intent router
+## Blockers
+- none
 ```
-This adds `STATUS.md` and the CLAUDE.md rule to the project and registers it in `projects.json` (git-ignored). Restart the server afterwards.
+Edit it by hand any time. The card updates within a second.
 
-## Hooks
+> ℹ️ **NEEDS YOU** comes from Claude Code's permission prompts. If you run Claude with `--permission-mode bypassPermissions`, it never asks, so that state never appears.
 
-The dashboard gets live status from a Claude Code hook in `~/.claude/settings.json` (see `docs/api.md` §2). It is fire-and-forget: 1-second timeout, always exits 0.
+---
 
-## Tests
+## 🗂️ Project structure
 
+```
+mission-control/
+├── server/            FastAPI app: hooks, SQLite, watcher, WebSocket
+│   └── tokens/        transcript (.jsonl) parser → tokens today + context %
+├── web/               React + Vite + React Flow dashboard
+├── kit/               STATUS.md template, CLAUDE.md rule, add-project.py
+├── docs/api.md        the contract: tables, endpoints, rules
+└── multi claude/      shortcut to the local web app
+```
+
+## 🧪 Tests
 ```powershell
 .venv\Scripts\python.exe -m pytest -q
 cd web; npm test
 ```
 
-The full contract (database, endpoints, STATUS.md format) is in `docs/api.md`.
+## 🛠️ Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| Page is empty | Is the server running? Did you register projects **before** starting it? (Restart after `add-project.py`.) |
+| "Disconnected" pill | The server stopped. Start it again; the page reconnects by itself. |
+| A project never turns RUNNING | Check the hook block is in `~/.claude/settings.json` and that Claude was started inside the registered folder. |
+| Tokens look low | "Tokens today" leaves out cache reads, which are shown separately as `cache_read_today` in the API. |
+
+## 🗺️ Roadmap
+- [ ] Click a card to open a terminal tab with the session resumed
+- [ ] Token usage view (per project, per day)
+- [ ] Event log view
+
+## 🏗️ How it was built
+The whole thing was built with **Claude Code** itself. The main agent wrote the contract (`docs/api.md`), then four subagents built the backend, token reader, frontend and status kit **in parallel**, each in its own git worktree. A separate reviewer subagent that wrote no code audited the result, and the main agent fixed what it found.
+
+---
+Built with FastAPI · SQLite · watchdog · React · Vite · React Flow
