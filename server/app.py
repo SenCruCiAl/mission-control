@@ -27,7 +27,8 @@ RUNNING = {"UserPromptSubmit", "PreToolUse", "PostToolUse", "SubagentStart", "Su
 IDLE = {"SessionStart", "Stop", "SessionEnd"}
 RANK = {"idle": 0, "running": 1, "needs_you": 2}
 IDLE_AFTER = timedelta(minutes=30)
-TICK_SECONDS = 60
+TICK_SECONDS = 30
+DEAD_GRACE_SECONDS = 90  # tick + grace: a closed terminal shows IDLE within ~2 minutes
 BACKFILL_DAYS = 30
 # browsers send Origin; a page on any other site must not read the dashboard (non-browser clients send none)
 ALLOWED_ORIGINS = {f"http://{h}:{port}" for h in ("127.0.0.1", "localhost") for port in (4820, 5173)}
@@ -244,10 +245,26 @@ async def _consume() -> None:
                 log.exception("failed to process %s", path)
 
 
+def reap_closed_sessions() -> None:
+    """A terminal closed mid-turn never sends Stop: mark running/needs_you sessions idle once their Claude
+    process is gone. The grace period avoids racing a session that has just started."""
+    live = extra.live_session_ids(state["sessions_dir"])
+    if live is None:
+        return
+    cutoff = db.iso(datetime.now(timezone.utc) - timedelta(seconds=DEAD_GRACE_SECONDS))
+    conn = state["conn"]
+    for r in conn.execute("SELECT session_id FROM sessions WHERE status != 'idle' AND last_event_at < ?",
+                          (cutoff,)).fetchall():
+        if r["session_id"] not in live:
+            conn.execute("UPDATE sessions SET status='idle', waiting_on=NULL WHERE session_id=?", (r["session_id"],))
+    conn.commit()
+
+
 async def tick(last: dict) -> list[str]:
-    """Re-apply the 30-minute idle rule; push cards whose status changed."""
+    """Re-apply the idle rules (closed process, 30 minutes of silence); push cards whose status changed."""
     changed = []
     db.prune(state["conn"])
+    reap_closed_sessions()
     for p in state["projects"]:
         st = project_status(p["id"])
         if last.get(p["id"]) != st:
@@ -276,7 +293,8 @@ async def lifespan(app: FastAPI):
     claude_dir = Path(os.environ.get("MC_CLAUDE_DIR", Path.home() / ".claude" / "projects"))
     state.update(conn=db.connect(db_path, projects), projects=projects, by_id={p["id"]: p for p in projects},
                  clients=set(), queue=asyncio.Queue(), db_path=db_path,
-                 claude_dir=claude_dir, offsets={}, projects_file=projects_file)
+                 claude_dir=claude_dir, offsets={}, projects_file=projects_file,
+                 sessions_dir=Path(os.environ.get("MC_SESSIONS_DIR", Path.home() / ".claude" / "sessions")))
     _backfill()
     obs = state["obs"] = watcher.start(asyncio.get_running_loop(), state["queue"], [p["path"] for p in projects], claude_dir)
     tasks = [asyncio.create_task(_consume()), asyncio.create_task(_ticker())]

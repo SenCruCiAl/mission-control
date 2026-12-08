@@ -122,7 +122,7 @@ Open **http://127.0.0.1:4820**
 3. Glance at the dashboard:
    - **RUNNING**: Claude is working.
    - **NEEDS YOU**: Claude is waiting for a permission or an answer; the card shows exactly what it's waiting on.
-   - **IDLE**: the turn finished, or nothing has happened for 30 minutes.
+   - **IDLE**: the turn finished, the terminal was closed (detected within about 2 minutes), or nothing has happened for 30 minutes.
 4. Click **Open session**: a terminal window opens in that project, already inside the Claude Code conversation.
 5. New project? Open **+ Add project**, pick Personal or Professional, click **Add**. It appears immediately.
 
@@ -169,7 +169,7 @@ cd web; npm test
 |---|---|
 | Page is empty | Is the server running? Did you register projects **before** starting it? (Restart after `add-project.py`.) |
 | "Disconnected" pill | The server stopped. Start it again; the page reconnects by itself. |
-| A card says RUNNING but nothing is running | A session that was closed mid-turn sends no Stop event; it turns IDLE after 30 minutes of silence. |
+| A card says RUNNING but nothing is running | A terminal closed mid-turn sends no Stop event. Mission Control checks every 30 s whether the Claude process is still alive and marks it IDLE within about 2 minutes. |
 | A project never turns RUNNING | Check the hook block is in `~/.claude/settings.json` and that Claude was started inside the registered folder. |
 | Tokens look low | "Tokens today" leaves out cache reads, which are shown separately as `cache_read_today` in the API. |
 
@@ -178,7 +178,7 @@ cd web; npm test
 - [x] Token usage view (per project, per day)
 - [x] Event log view
 - [x] Add projects from the UI
-- [ ] Detect a closed terminal faster than the 30-minute idle timeout
+- [x] Detect a closed terminal within about 2 minutes
 - [ ] macOS / Linux terminal launching
 
 ## How it was built

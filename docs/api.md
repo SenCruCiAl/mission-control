@@ -53,6 +53,9 @@ The server must tolerate missing or unknown fields, because the payload format c
 | Notification | `needs_you` (`waiting_on` = its `message`) |
 | UserPromptSubmit, PreToolUse, PostToolUse, SubagentStart, SubagentStop | `running` |
 | SessionStart, Stop, SessionEnd, or no event for 30 min | `idle` |
+| `running`/`needs_you`, quiet for 90 s, and no live Claude process claims the session | `idle` (checked every 30 s, so a closed terminal shows idle within ~2 min) |
+
+Liveness comes from `~/.claude/sessions/<pid>.json` (`pid`, `sessionId`; the `.key` files beside them are never read). If that folder doesn't exist, only the 30-minute rule applies. A new hook event makes the session running again.
 
 Project status is the most urgent of its sessions: `needs_you` > `running` > `idle`.
 - **editing**: distinct `tool_input.file_path` values from Edit, Write, MultiEdit and NotebookEdit PreToolUse events since the session's last UserPromptSubmit. Shown only while the session isn't idle. Paths are made relative to the project.

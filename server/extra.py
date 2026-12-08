@@ -82,6 +82,46 @@ def events(conn, limit: int, project: str | None) -> list[dict]:
     return [dict(r) for r in conn.execute(q, ((project,) if project else ()) + (limit,))]
 
 
+def _pid_alive(pid: int) -> bool:
+    if sys.platform == "win32":
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION; os.kill(pid, 0) would KILL it on Windows
+        if not h:
+            return False
+        code = ctypes.c_ulong()
+        ok = k.GetExitCodeProcess(h, ctypes.byref(code))
+        k.CloseHandle(h)
+        return bool(ok) and code.value == 259  # STILL_ACTIVE
+    import os
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def live_session_ids(sessions_dir: Path) -> set[str] | None:
+    """Session ids of running Claude Code processes, from ~/.claude/sessions/<pid>.json.
+    None when the folder doesn't exist (older Claude Code): callers then keep the 30-minute rule.
+    Reads only pid + sessionId; the *.key files next to them hold tokens and are never opened."""
+    if not sessions_dir.is_dir():
+        return None
+    live = set()
+    for f in sessions_dir.glob("*.json"):
+        try:
+            d = json.loads(f.read_text(encoding="utf-8"))
+            pid, sid = int(d["pid"]), d["sessionId"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        # shortcut: a reused pid from a crashed session counts as alive; the 30-minute rule still catches it
+        if isinstance(sid, str) and _pid_alive(pid):
+            live.add(sid)
+    return live
+
+
 def open_session(path: str, session_id: str) -> None:
     """Open a new terminal window in `path` running `claude --resume <id>`. Fixed argv, never a shell string."""
     if not UUID.fullmatch(session_id or ""):

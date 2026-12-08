@@ -19,6 +19,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("MC_PROJECTS", str(pj))
     monkeypatch.setenv("MC_DB", str(tmp_path / "mc.db"))
     monkeypatch.setenv("MC_CLAUDE_DIR", str(claude))
+    monkeypatch.setenv("MC_SESSIONS_DIR", str(tmp_path / "sessions"))  # absent unless a test creates it
     return {"alpha": alpha, "beta": beta, "claude": claude, "tmp": tmp_path}
 
 

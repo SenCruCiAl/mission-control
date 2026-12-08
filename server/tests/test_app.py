@@ -329,3 +329,56 @@ def test_tokens_and_events_endpoints(client, env):
     assert [e["event"] for e in ev[:2]] == ["Stop", "PreToolUse"]          # newest first
     assert [e["project_id"] for e in client.get("/api/events?project=alpha").json()] == ["alpha"]
     assert len(client.get("/api/events?limit=1").json()) == 1
+
+
+# --- closed terminal -> idle within ~2 minutes -----------------------------------------------------------------
+
+def _age_sessions(client, seconds):
+    ts = (datetime.now(timezone.utc) - timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    conn = appmod.state["conn"]
+    client.portal.call(lambda: (conn.execute("UPDATE sessions SET last_event_at=?", (ts,)), conn.commit()))
+
+
+def test_closed_process_goes_idle_alive_stays_running(client, env):
+    import subprocess, sys
+    sessions = env["tmp"] / "sessions"
+    sessions.mkdir()
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        (sessions / f"{proc.pid}.json").write_text(json.dumps({"pid": proc.pid, "sessionId": "alive"}))
+        (sessions / "123.key").write_text("not json, must be ignored")
+        (sessions / "999.json").write_text("{broken")
+        hook(client, env, "PreToolUse", sid="alive")
+        hook(client, env, "PreToolUse", sid="closed", cwd=env["beta"])
+        _age_sessions(client, 120)
+        last = {"alpha": "running", "beta": "running"}
+        assert client.portal.call(appmod.tick, last) == ["beta"]
+        assert client.get("/api/projects/alpha").json()["status"] == "running"
+        assert client.get("/api/projects/beta").json()["status"] == "idle"
+        proc.kill()
+        proc.wait()
+        assert client.portal.call(appmod.tick, last) == ["alpha"]
+    finally:
+        proc.kill()
+    hook(client, env, "UserPromptSubmit", sid="closed", cwd=env["beta"])  # a new event revives it
+    assert client.get("/api/projects/beta").json()["status"] == "running"
+
+
+def test_grace_period_and_missing_sessions_dir(client, env):
+    hook(client, env, "PreToolUse", sid="fresh")
+    last = {"alpha": "running", "beta": "idle"}
+    _age_sessions(client, 120)
+    assert client.portal.call(appmod.tick, last) == []                # no sessions dir: only the 30-minute rule
+    (env["tmp"] / "sessions").mkdir()
+    _age_sessions(client, 30)
+    assert client.portal.call(appmod.tick, last) == []                # inside the 90 s grace period
+    _age_sessions(client, 120)
+    assert client.portal.call(appmod.tick, last) == ["alpha"]
+
+
+def test_pid_alive_never_kills():
+    import os
+    from server.extra import _pid_alive
+    assert _pid_alive(os.getpid()) is True
+    assert _pid_alive(os.getpid()) is True  # still here: the check did not terminate us
+    assert _pid_alive(2_000_000_000) is False
