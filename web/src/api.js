@@ -1,0 +1,105 @@
+// The only module that owns data: mock cards (docs/api.md §7 examples) or the live /ws feed.
+
+export const MOCK =
+  import.meta.env.VITE_MOCK === '1' || (import.meta.env.DEV && import.meta.env.VITE_MOCK !== '0')
+
+export const MOCK_CARDS = [
+  {
+    id: 'jarvis-assistant', group: 'personal', path: 'C:\\Users\\hp\\Desktop\\Projects\\jarvis-assistant',
+    status: 'running', session_id: 'a91f3c2e-0000', last_event_at: '2026-12-08T10:14:03Z', waiting_on: null,
+    step: { goal: 'Voice assistant that runs offline', current: '2/5 — Wake-word listener',
+      next: ['Hook up speech-to-text', 'Intent router'], blockers: [] },
+    editing: ['src/audio/wake.py', 'tests/test_wake.py'],
+    subagents: [{ agent_id: 'a3cf00', agent_type: 'test-runner' }, { agent_id: 'a4b13c', agent_type: 'Explore' }],
+    tokens_today: 186000, cache_read_today: 2410000, context_pct: 41,
+    resume_command: 'claude --resume a91f3c2e-0000',
+  },
+  {
+    id: 'random-forests', group: 'personal', path: 'C:\\Users\\hp\\Desktop\\Projects\\random-forests',
+    status: 'needs_you', session_id: '3c07b1d4-0000', last_event_at: '2026-12-08T10:12:40Z',
+    waiting_on: 'Approve: run pytest -x (Bash)',
+    step: { goal: null, current: '4/6 — Bootstrap sampling', next: ['Feature bagging', 'Benchmark vs sklearn'], blockers: [] },
+    editing: [], subagents: [], tokens_today: 97000, cache_read_today: 880000, context_pct: 63,
+    resume_command: 'claude --resume 3c07b1d4-0000',
+  },
+  {
+    id: 'client-api', group: 'professional', path: 'C:\\Users\\hp\\Desktop\\Projects\\client-api',
+    status: 'running', session_id: 'e5d2a7f0-0000', last_event_at: '2026-12-08T10:13:55Z', waiting_on: null,
+    step: { goal: null, current: '1/3 — Auth middleware', next: ['Rate limiting', 'OpenAPI docs'], blockers: [] },
+    editing: ['app/middleware/auth.ts'],
+    subagents: [{ agent_id: 'b71e02', agent_type: 'code-reviewer' }],
+    tokens_today: 129000, cache_read_today: 1300000, context_pct: 28,
+    resume_command: 'claude --resume e5d2a7f0-0000',
+  },
+  {
+    id: 'expense-tracker', group: 'personal', path: 'C:\\Users\\hp\\Desktop\\Projects\\expense-tracker',
+    status: 'idle', session_id: '05de9a11-0000', last_event_at: '2026-12-06T18:02:11Z', waiting_on: null,
+    step: { goal: null, current: '3/4 — Auto-categorization', next: [], blockers: ['Need labelled sample transactions'] },
+    editing: [], subagents: [], tokens_today: 0, cache_read_today: 0, context_pct: null,
+    resume_command: 'claude --resume 05de9a11-0000',
+  },
+]
+
+// §7: a snapshot is the whole truth; a project message replaces one card (or adds a new one).
+export function applyMessage(cards, msg) {
+  if (msg?.type === 'snapshot') return msg.projects ?? []
+  if (msg?.type === 'project' && msg.project) {
+    const i = cards.findIndex((c) => c.id === msg.project.id)
+    return i === -1 ? [...cards, msg.project] : cards.map((c, j) => (j === i ? msg.project : c))
+  }
+  return cards
+}
+
+export function totals(cards) {
+  return {
+    running: cards.filter((c) => c.status === 'running').length,
+    waiting: cards.filter((c) => c.status === 'needs_you').length,
+    tokens: cards.reduce((s, c) => s + (c.tokens_today ?? 0), 0),
+  }
+}
+
+export function formatTokens(n) {
+  if (n < 1000) return String(n)
+  if (n < 1e6) return `${Math.round(n / 1000)}k`
+  return `${(n / 1e6).toFixed(1)}M`
+}
+
+export function formatAge(iso, now = Date.now()) {
+  const min = Math.max(0, Math.floor((now - Date.parse(iso)) / 60000))
+  if (min < 60) return `${min}m`
+  if (min < 1440) return `${Math.floor(min / 60)}h`
+  return `${Math.floor(min / 1440)}d`
+}
+
+// Calls onCards with each new card list; returns a stop function.
+export function subscribe(onCards, { mock = MOCK, WS = globalThis.WebSocket, url } = {}) {
+  if (mock) {
+    onCards(MOCK_CARDS)
+    return () => {}
+  }
+  url ??= `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`
+  let cards = []
+  let ws
+  let timer
+  let stopped = false
+  const connect = () => {
+    ws = new WS(url)
+    ws.onmessage = (e) => {
+      try {
+        cards = applyMessage(cards, JSON.parse(e.data))
+        onCards(cards)
+      } catch {
+        // ignore malformed frames
+      }
+    }
+    ws.onclose = () => {
+      if (!stopped) timer = setTimeout(connect, 2000)
+    }
+  }
+  connect()
+  return () => {
+    stopped = true
+    clearTimeout(timer)
+    ws.close()
+  }
+}
