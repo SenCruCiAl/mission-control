@@ -96,6 +96,7 @@ def context_used(jsonl_path: Path) -> dict | None
     # from the LAST assistant line of a main (non-subagent) transcript:
     # {"used": input + cache_read + cache_creation, "window": 200_000 or 1_000_000, "pct": int 0-100}
     # window = 1_000_000 if model id contains "[1m]" or used ever exceeded 200_000, else 200_000
+    # pct = floor(used * 100 / window), capped at 100. Returns None for subagent files or files with no assistant line.
 ```
 Definitions:
 - **tokens_today** = sum of `input + cache_creation + output` for rows whose `ts` falls on today's **local** date. Cache reads are excluded: they are re-reads of the same context and would inflate the number about 10×. They are reported separately as `cache_read_today`.
