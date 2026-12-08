@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import Card from './Card.jsx'
 import { Header } from './App.jsx'
+import { AddProject, EventLog, TokenView } from './Views.jsx'
 import { MOCK_CARDS, applyMessage, formatTokens, subscribe, totals } from './api.js'
 
 afterEach(cleanup)
@@ -37,13 +38,25 @@ describe('Card', () => {
     expect(screen.getByRole('button', { name: 'Resume session' })).toBeTruthy()
   })
 
-  it('open session copies resume_command and confirms', async () => {
+  it('open session asks the server to open a terminal', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) })
+    vi.stubGlobal('fetch', fetchMock)
+    render(<Card card={running} now={NOW} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Open session' }))
+    expect(await screen.findByText('Opened in a new terminal window')).toBeTruthy()
+    expect(fetchMock).toHaveBeenCalledWith('/api/projects/jarvis-assistant/open', expect.objectContaining({ method: 'POST' }))
+    vi.unstubAllGlobals()
+  })
+
+  it('open session falls back to copying the command when the server refuses', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 409, json: async () => ({ detail: 'no session yet' }) }))
     const writeText = vi.fn().mockResolvedValue()
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
     render(<Card card={running} now={NOW} />)
     fireEvent.click(screen.getByRole('button', { name: 'Open session' }))
+    expect(await screen.findByText(/no session yet.*Command copied instead/)).toBeTruthy()
     expect(writeText).toHaveBeenCalledWith('claude --resume a91f3c2e-0000')
-    expect(await screen.findByText('Copied: run it in the project folder')).toBeTruthy()
+    vi.unstubAllGlobals()
   })
 
   it('no session yet: no button', () => {
@@ -110,4 +123,45 @@ it('reports connection status and shows the disconnected pill', () => {
   expect(status).toEqual([true, false])
   render(<Header cards={[]} online={false} />)
   expect(screen.getByRole('status').textContent).toMatch(/Disconnected/)
+})
+
+describe('views', () => {
+  const reply = (byUrl) => vi.fn(async (url, opts) => {
+    const key = Object.keys(byUrl).find((k) => url.startsWith(k))
+    const body = typeof byUrl[key] === 'function' ? byUrl[key](opts) : byUrl[key]
+    return { ok: true, json: async () => body }
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('token usage shows per-project totals', async () => {
+    const today = new Date()
+    const d = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+    vi.stubGlobal('fetch', reply({ '/api/tokens': [{ date: d, project_id: 'jarvis-assistant', tokens: 186000, cache_read: 5000 }] }))
+    render(<TokenView cards={MOCK_CARDS} />)
+    const row = (await screen.findByRole('rowheader', { name: 'jarvis-assistant' })).closest('tr')
+    expect(row.textContent).toContain('186k')
+    expect(screen.queryByText(/later phase/)).toBeNull()
+  })
+
+  it('event log lists events and filters by project', async () => {
+    const fetchMock = reply({ '/api/events': [{ id: 1, ts: '2026-12-08T10:00:00Z', project_id: 'client-api', session_id: 'e5d2aaaa-1',
+      event: 'Notification', tool_name: null, file_path: null, agent_type: null, message: 'Approve: run pytest' }] })
+    vi.stubGlobal('fetch', fetchMock)
+    render(<EventLog cards={MOCK_CARDS} />)
+    expect(await screen.findByText('Approve: run pytest')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText(/Project/), { target: { value: 'client-api' } })
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenLastCalledWith('/api/events?limit=300&project=client-api', {}))
+  })
+
+  it('add project lists new sessions and adds one', async () => {
+    let added = null
+    vi.stubGlobal('fetch', reply({
+      '/api/discover': () => [{ path: 'C:/p/new-app', sessions: 2, last_active: '2026-12-08T10:00:00Z', registered: !!added, project_id: added }],
+      '/api/projects': (opts) => { added = JSON.parse(opts.body).path && 'new-app'; return { id: 'new-app' } },
+    }))
+    render(<AddProject />)
+    expect(await screen.findByText('C:/p/new-app')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    expect(await screen.findByText('Tracked as new-app')).toBeTruthy()
+  })
 })

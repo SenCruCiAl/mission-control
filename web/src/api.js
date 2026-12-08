@@ -105,3 +105,29 @@ export function subscribe(onCards, { mock = MOCK, WS = globalThis.WebSocket, url
     ws.close()
   }
 }
+
+// ---- REST helpers (docs/api.md section 7). Mock mode returns sample data so the UI works without a server.
+
+async function request(path, body) {
+  const res = await fetch(path, body === undefined ? {} : {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`)
+  return data
+}
+
+const mockDay = (i) => new Date(Date.now() - i * 86400000).toISOString().slice(0, 10)
+
+export const openSession = (id) => (MOCK ? Promise.resolve({ ok: true }) : request(`/api/projects/${encodeURIComponent(id)}/open`, {}))
+export const addProject = (path, group, setup) => request('/api/projects', { path, group, setup })
+
+export const getTokens = (days = 14) => MOCK
+  ? Promise.resolve(MOCK_CARDS.flatMap((c) => [0, 1, 2].map((i) => ({ date: mockDay(i), project_id: c.id, tokens: c.tokens_today || 40000, cache_read: 0 }))))
+  : request(`/api/tokens?days=${days}`)
+
+export const getEvents = (project) => MOCK
+  ? Promise.resolve([{ id: 1, ts: new Date().toISOString(), project_id: 'jarvis-assistant', session_id: 'a91f', event: 'PreToolUse', tool_name: 'Edit', file_path: 'src/audio/wake.py', agent_type: null, message: null }])
+  : request(`/api/events?limit=300${project ? `&project=${encodeURIComponent(project)}` : ''}`)
+
+export const discover = () => (MOCK ? Promise.resolve([]) : request('/api/discover'))

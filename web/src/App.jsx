@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Background, BackgroundVariant, ReactFlow, ReactFlowProvider, useReactFlow } from '@xyflow/react'
 import Card from './Card.jsx'
+import { AddProject, EventLog, TokenView } from './Views.jsx'
 import { formatTokens, subscribe, totals } from './api.js'
 
 const COLS = 3
@@ -52,7 +53,7 @@ function Sidebar({ cards, view, setView, selected, onPick }) {
       ))}
       <h2>Views</h2>
       <ul>
-        {[['flow', 'Flowchart'], ['tokens', 'Token usage'], ['events', 'Event log']].map(([id, name]) => (
+        {[['flow', 'Flowchart'], ['tokens', 'Token usage'], ['events', 'Event log'], ['add', '+ Add project']].map(([id, name]) => (
           <li key={id}>
             <button type="button" className={`view ${view === id ? 'on' : ''}`}
               aria-current={view === id ? 'page' : undefined} onClick={() => setView(id)}>{name}</button>
@@ -107,8 +108,12 @@ function Dashboard() {
               <Background variant={BackgroundVariant.Dots} gap={24} size={1.2} color="#3a414d" />
             </ReactFlow>
           </div>
+        ) : view === 'tokens' ? (
+          <TokenView cards={cards} />
+        ) : view === 'events' ? (
+          <EventLog cards={cards} />
         ) : (
-          <p className="placeholder">{view === 'tokens' ? 'Token usage' : 'Event log'}: coming in a later phase.</p>
+          <AddProject />
         )}
         <footer>
           Data: STATUS.md (steps) · hooks → SQLite (live status, files, subagents) · ~/.claude/projects/*.jsonl (tokens)

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { formatAge, formatTokens } from './api.js'
+import { formatAge, formatTokens, openSession } from './api.js'
 
 const LABEL = { running: 'Running', needs_you: 'Needs you', idle: 'Idle' }
 
@@ -27,12 +27,19 @@ export default function Card({ card: c, now }) {
   const idle = c.status === 'idle'
   const badge = idle && c.last_event_at ? `Idle ${formatAge(c.last_event_at, now)}` : LABEL[c.status] ?? c.status
 
+  // Opens a terminal window already running `claude --resume <id>` in the project folder.
   const copy = async () => {
+    setCopied('Opening…')
     try {
-      await navigator.clipboard.writeText(c.resume_command)
-      setCopied('Copied: run it in the project folder')
-    } catch {
-      setCopied(`Copy failed. Run: ${c.resume_command}`)
+      await openSession(c.id)
+      setCopied('Opened in a new terminal window')
+    } catch (e) {
+      try {
+        await navigator.clipboard.writeText(c.resume_command)
+        setCopied(`Could not open a terminal (${e.message}). Command copied instead.`)
+      } catch {
+        setCopied(`Could not open a terminal. Run: ${c.resume_command}`)
+      }
     }
   }
 

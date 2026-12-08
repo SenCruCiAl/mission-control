@@ -19,7 +19,10 @@ Running Claude Code in several projects at once? Mission Control shows all of th
 | **Editing now** | The files Claude is changing in its current turn. |
 | **Subagents** | Which subagents are running right now, and of what type. |
 | **Tokens & context** | Tokens used today per project and a context-window bar, read straight from Claude Code's own transcripts. |
-| **Resume** | One click copies `claude --resume <session-id>` for that project. |
+| **Open session** | One click opens a terminal window already running `claude --resume <session-id>` in that project. |
+| **Add projects from the UI** | Lists every folder you have ever run Claude Code in, including brand-new sessions; add one in a click. |
+| **Token usage view** | 14-day chart plus today / 7-day / 14-day totals per project. |
+| **Event log view** | Every prompt, tool call, subagent and permission request, newest first, filterable by project. |
 | **Personal / Professional** | The sidebar groups your projects, just like your life. |
 | **Never slows Claude down** | The hook is fire-and-forget: 1-second timeout, always exits 0, and the server replies before doing any work. |
 
@@ -91,7 +94,9 @@ Open `~/.claude/settings.json` (on Windows: `C:\Users\<you>\.claude\settings.jso
 **Tip:** back up `settings.json` first. When the dashboard isn't running, the hook fails instantly and silently, so it's safe to leave installed.
 
 ### 4. Add your projects
-Run this once per project (use `--group personal` or `--group professional`):
+Easiest: start the server (step 5), open **+ Add project** in the sidebar and click **Add** next to any folder you have used Claude Code in.
+
+Or from the command line, once per project (use `--group personal` or `--group professional`):
 ```powershell
 .venv\Scripts\python.exe kit\add-project.py C:\path\to\my-project --group personal
 ```
@@ -118,7 +123,8 @@ Open **http://127.0.0.1:4820**
    - **RUNNING**: Claude is working.
    - **NEEDS YOU**: Claude is waiting for a permission or an answer; the card shows exactly what it's waiting on.
    - **IDLE**: the turn finished, or nothing has happened for 30 minutes.
-4. Click **Open session** to copy the resume command, then paste it in a terminal opened in that project.
+4. Click **Open session**: a terminal window opens in that project, already inside the Claude Code conversation.
+5. New project? Open **+ Add project**, pick Personal or Professional, click **Add**. It appears immediately.
 
 ### The `STATUS.md` format
 ```markdown
@@ -163,13 +169,17 @@ cd web; npm test
 |---|---|
 | Page is empty | Is the server running? Did you register projects **before** starting it? (Restart after `add-project.py`.) |
 | "Disconnected" pill | The server stopped. Start it again; the page reconnects by itself. |
+| A card says RUNNING but nothing is running | A session that was closed mid-turn sends no Stop event; it turns IDLE after 30 minutes of silence. |
 | A project never turns RUNNING | Check the hook block is in `~/.claude/settings.json` and that Claude was started inside the registered folder. |
 | Tokens look low | "Tokens today" leaves out cache reads, which are shown separately as `cache_read_today` in the API. |
 
 ## Roadmap
-- [ ] Click a card to open a terminal tab with the session resumed
-- [ ] Token usage view (per project, per day)
-- [ ] Event log view
+- [x] Open session opens a terminal with the conversation resumed
+- [x] Token usage view (per project, per day)
+- [x] Event log view
+- [x] Add projects from the UI
+- [ ] Detect a closed terminal faster than the 30-minute idle timeout
+- [ ] macOS / Linux terminal launching
 
 ## How it was built
 The whole thing was built with **Claude Code** itself. The main agent wrote the contract (`docs/api.md`), then four subagents built the backend, token reader, frontend and status kit **in parallel**, each in its own git worktree. A separate reviewer subagent that wrote no code audited the result, and the main agent fixed what it found.

@@ -237,3 +237,95 @@ def test_invalid_projects_entries_skipped(env, monkeypatch):
     from server.app import app
     with TestClient(app) as c:
         assert [p["id"] for p in c.get("/api/projects").json()] == ["ok"]
+
+
+# --- discover / add project / tokens / events / open session --------------------------------------------------
+
+def _transcript(env, folder, cwd, mid="m1", sid="11111111-2222-3333-4444-555555555555"):
+    d = env["claude"] / folder
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{sid}.jsonl").write_text(assistant_line(mid, cwd, sid=sid))
+    return d
+
+
+def test_discover_lists_unregistered_and_registered(client, env):
+    new = env["tmp"] / "Projects" / "gamma"
+    new.mkdir()
+    _transcript(env, "g", new)
+    (env["alpha"] / "sub").mkdir()
+    _transcript(env, "a", env["alpha"] / "sub", mid="m2")       # inside a registered project
+    _transcript(env, "gone", env["tmp"] / "deleted", mid="m3")  # folder no longer exists -> hidden
+    rows = {r["path"]: r for r in client.get("/api/discover").json()}
+    assert rows[str(new)]["registered"] is False and rows[str(new)]["sessions"] == 1
+    assert rows[str(env["alpha"] / "sub")]["project_id"] == "alpha"
+    assert str(env["tmp"] / "deleted") not in rows
+
+
+def test_add_project_goes_live_without_restart(client, env):
+    new = env["tmp"] / "Projects" / "gamma"
+    new.mkdir()
+    _transcript(env, "g", new)
+    with client.websocket_connect("/ws") as ws:
+        ws.receive_json()
+        r = client.post("/api/projects", json={"path": str(new), "group": "professional", "setup": True})
+        assert r.status_code == 200 and r.json()["id"] == "gamma"
+        assert [p["id"] for p in ws.receive_json()["projects"]] == ["alpha", "beta", "gamma"]
+    assert (new / "STATUS.md").exists() and "STATUS.md" in (new / "CLAUDE.md").read_text()
+    assert any(p["id"] == "gamma" for p in json.loads((env["tmp"] / "projects.json").read_text()))
+    assert wait_for(lambda: client.get("/api/projects/gamma").json()["tokens_today"] == 115)  # backfilled
+    c = hook(client, env, "PreToolUse", cwd=new)
+    assert client.get("/api/projects/gamma").json()["status"] == "running"
+
+
+def test_add_project_without_setup_writes_nothing_in_project(client, env):
+    new = env["tmp"] / "Projects" / "delta"
+    new.mkdir()
+    assert client.post("/api/projects", json={"path": str(new), "group": "personal", "setup": False}).status_code == 200
+    assert list(new.iterdir()) == []
+
+
+@pytest.mark.parametrize("body,code", [({"path": "C:/nope/missing", "group": "personal"}, 400),
+                                       ({"group": "personal"}, 400), ({"path": ".", "group": "work"}, 400)])
+def test_add_project_rejects_bad_input(client, body, code):
+    assert client.post("/api/projects", json=body).status_code == code
+
+
+def test_post_guards(client, env):
+    body = json.dumps({"path": str(env["alpha"]), "group": "personal"})
+    assert client.post("/api/projects", content=body, headers={"Content-Type": "text/plain"}).status_code == 415
+    assert client.post("/api/projects", content=body, headers={"Content-Type": "application/json",
+                                                               "Origin": "https://evil.example"}).status_code == 403
+    assert client.post("/api/projects/alpha/open", json={}, headers={"Origin": "https://evil.example"}).status_code == 403
+
+
+def test_open_session_launches_latest_session(client, env, monkeypatch):
+    calls = []
+    monkeypatch.setattr(appmod.extra, "open_session", lambda path, sid: calls.append((path, sid)))
+    assert client.post("/api/projects/alpha/open", json={}).status_code == 409   # no session yet
+    sid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    hook(client, env, "Stop", sid=sid)
+    assert client.post("/api/projects/alpha/open", json={}).json() == {"ok": True}
+    assert calls == [(str(env["alpha"]), sid)]
+    assert client.post("/api/projects/nope/open", json={}).status_code == 404
+
+
+def test_open_session_validates_inputs(tmp_path):
+    from server.extra import open_session
+    for path, sid in [(str(tmp_path), "not-a-uuid"), (str(tmp_path), "x; calc"), (str(tmp_path / "missing"),
+                      "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"), ("C:/a;b", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")]:
+        with pytest.raises(ValueError):
+            open_session(path, sid)
+
+
+def test_tokens_and_events_endpoints(client, env):
+    (env["claude"] / "a").mkdir()
+    (env["claude"] / "a" / "s1.jsonl").write_text(assistant_line("t1", env["alpha"]))
+    assert wait_for(lambda: client.get("/api/tokens").json() != [])
+    rows = client.get("/api/tokens?days=7").json()
+    assert rows[0]["project_id"] == "alpha" and rows[0]["tokens"] == 115 and rows[0]["cache_read"] == 1000
+    hook(client, env, "PreToolUse", tool_name="Edit", tool_input={"file_path": str(env["alpha"] / "x.py")})
+    hook(client, env, "Stop", sid="s2", cwd=env["beta"])
+    ev = client.get("/api/events").json()
+    assert [e["event"] for e in ev[:2]] == ["Stop", "PreToolUse"]          # newest first
+    assert [e["project_id"] for e in client.get("/api/events?project=alpha").json()] == ["alpha"]
+    assert len(client.get("/api/events?limit=1").json()) == 1

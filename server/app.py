@@ -11,11 +11,17 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from starlette.background import BackgroundTask
 from fastapi.staticfiles import StaticFiles
 
-from server import db, status_md, watcher
+import importlib.util
+
+from server import db, extra, status_md, watcher
 from server.tokens.reader import context_used, read_usage_from
 
 log = logging.getLogger("mission-control")
 ROOT = Path(__file__).resolve().parents[1]
+# kit/add-project.py has a dash in its name, so load it by path; one implementation for the CLI and the UI
+_spec = importlib.util.spec_from_file_location("add_project", ROOT / "kit" / "add-project.py")
+kit = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(kit)
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 RUNNING = {"UserPromptSubmit", "PreToolUse", "PostToolUse", "SubagentStart", "SubagentStop"}
 IDLE = {"SessionStart", "Stop", "SessionEnd"}
@@ -270,14 +276,9 @@ async def lifespan(app: FastAPI):
     claude_dir = Path(os.environ.get("MC_CLAUDE_DIR", Path.home() / ".claude" / "projects"))
     state.update(conn=db.connect(db_path, projects), projects=projects, by_id={p["id"]: p for p in projects},
                  clients=set(), queue=asyncio.Queue(), db_path=db_path,
-                 claude_dir=claude_dir, offsets={})
-    # backfill: token rows outlive transcripts (Claude deletes them after 30 days); replaces are idempotent
-    since = (datetime.now() - timedelta(days=BACKFILL_DAYS)).timestamp()
-    if claude_dir.is_dir():
-        for f in claude_dir.rglob("*.jsonl"):
-            if f.stat().st_mtime >= since:
-                state["queue"].put_nowait(str(f))
-    obs = watcher.start(asyncio.get_running_loop(), state["queue"], [p["path"] for p in projects], claude_dir)
+                 claude_dir=claude_dir, offsets={}, projects_file=projects_file)
+    _backfill()
+    obs = state["obs"] = watcher.start(asyncio.get_running_loop(), state["queue"], [p["path"] for p in projects], claude_dir)
     tasks = [asyncio.create_task(_consume()), asyncio.create_task(_ticker())]
     try:
         yield
@@ -288,6 +289,43 @@ async def lifespan(app: FastAPI):
         obs.join()
         state["conn"].close()
         _ctx_cache.clear()
+
+
+def _backfill() -> None:
+    """Queue transcripts from the last 30 days. Token rows outlive transcripts; replaces are idempotent."""
+    since = (datetime.now() - timedelta(days=BACKFILL_DAYS)).timestamp()
+    if state["claude_dir"].is_dir():
+        for f in state["claude_dir"].rglob("*.jsonl"):
+            if f.stat().st_mtime >= since:
+                state["queue"].put_nowait(str(f))
+
+
+async def _register(entry: dict) -> None:
+    """Make a newly added project live without a restart."""
+    state["projects"] = [p for p in state["projects"] if p["id"] != entry["id"]] + [entry]
+    state["by_id"][entry["id"]] = entry
+    conn = state["conn"]
+    conn.execute("DELETE FROM projects WHERE id=? OR path=?", (entry["id"], entry["path"]))
+    conn.execute("INSERT INTO projects (id, path, grp) VALUES (?,?,?)", (entry["id"], entry["path"], entry["group"]))
+    conn.commit()
+    watcher.watch(state["obs"], entry["path"])
+    state["offsets"].clear()  # rows skipped before (no matching project) must be read again
+    _backfill()
+    snapshot = {"type": "snapshot", "projects": [card(p) for p in state["projects"]]}
+    for ws in list(state["clients"]):
+        try:
+            await ws.send_json(snapshot)
+        except Exception:
+            state["clients"].discard(ws)
+
+
+def _guard(request: Request) -> None:
+    """State-changing requests: JSON only (forces a CORS preflight cross-site) and from our own page."""
+    origin = request.headers.get("origin")
+    if origin is not None and origin not in ALLOWED_ORIGINS:
+        raise HTTPException(403, "forbidden origin")
+    if not request.headers.get("content-type", "").startswith("application/json"):
+        raise HTTPException(415, "send application/json")
 
 
 def _valid(p) -> bool:
@@ -333,6 +371,54 @@ async def project(pid: str):
     if pid not in state["by_id"]:
         raise HTTPException(404, "unknown project")
     return card(state["by_id"][pid])
+
+
+@app.post("/api/projects")
+async def add_project(request: Request):
+    _guard(request)
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(400, "bad json")
+    if not isinstance(body, dict) or not isinstance(body.get("path"), str):
+        raise HTTPException(400, "path required")
+    try:
+        entry = await asyncio.to_thread(kit.add_project, body["path"], body.get("group"), state["projects_file"],
+                                        bool(body.get("setup", True)))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    await _register(entry)
+    return card(entry)
+
+
+@app.post("/api/projects/{pid}/open")
+async def open_project(pid: str, request: Request):
+    _guard(request)
+    if pid not in state["by_id"]:
+        raise HTTPException(404, "unknown project")
+    sessions = _sessions(pid)
+    if not sessions:
+        raise HTTPException(409, "no session yet")
+    try:
+        extra.open_session(state["by_id"][pid]["path"], sessions[0][0]["session_id"])
+    except (ValueError, RuntimeError, OSError) as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True}
+
+
+@app.get("/api/discover")
+async def discover():
+    return await asyncio.to_thread(extra.discover, state["claude_dir"], match_project)
+
+
+@app.get("/api/tokens")
+async def tokens(days: int = 14):
+    return extra.tokens_by_day(state["conn"], max(1, min(days, 90)))
+
+
+@app.get("/api/events")
+async def events(limit: int = 200, project: str | None = None):
+    return extra.events(state["conn"], max(1, min(limit, 1000)), project)
 
 
 @app.get("/api/health")

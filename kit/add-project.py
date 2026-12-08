@@ -11,34 +11,32 @@ def norm(p):
     return str(p).replace("/", "\\").rstrip("\\").lower()
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser()
-    ap.add_argument("path")
-    ap.add_argument("--group", required=True, choices=["personal", "professional"])
-    ap.add_argument("--registry", default=str(KIT.parent / "projects.json"))
-    a = ap.parse_args(argv)
-
-    proj = Path(a.path).resolve()
+def add_project(path, group, registry, setup=True) -> dict:
+    """Register `path`; with setup, also create STATUS.md and the CLAUDE.md rule. Raises ValueError on bad input."""
+    if group not in ("personal", "professional"):
+        raise ValueError(f"bad group: {group}")
+    proj = Path(path).resolve()
     if not proj.is_dir():
-        sys.exit(f"not a directory: {proj}")
+        raise ValueError(f"not a directory: {proj}")
 
-    status = proj / "STATUS.md"
-    if not status.exists():
-        status.write_text((KIT / "STATUS.template.md").read_text(encoding="utf-8"), encoding="utf-8")
+    if setup:
+        status = proj / "STATUS.md"
+        if not status.exists():
+            status.write_text((KIT / "STATUS.template.md").read_text(encoding="utf-8"), encoding="utf-8")
 
-    rule = (KIT / "CLAUDE-rule.md").read_text(encoding="utf-8").strip()
-    claude = proj / "CLAUDE.md"
-    text = claude.read_text(encoding="utf-8") if claude.exists() else ""
-    if rule not in text:
-        sep = "" if not text or text.endswith("\n\n") else ("\n" if text.endswith("\n") else "\n\n")
-        claude.write_text(text + sep + rule + "\n", encoding="utf-8")
+        rule = (KIT / "CLAUDE-rule.md").read_text(encoding="utf-8").strip()
+        claude = proj / "CLAUDE.md"
+        text = claude.read_text(encoding="utf-8") if claude.exists() else ""
+        if rule not in text:
+            sep = "" if not text or text.endswith("\n\n") else ("\n" if text.endswith("\n") else "\n\n")
+            claude.write_text(text + sep + rule + "\n", encoding="utf-8")
 
-    reg = Path(a.registry)
+    reg = Path(registry)
     projects = json.loads(reg.read_text(encoding="utf-8")) if reg.exists() else []
-    entry = {"id": proj.name, "path": str(proj), "group": a.group}
+    entry = {"id": proj.name, "path": str(proj), "group": group}
     clash = next((p for p in projects if p.get("id") == entry["id"] and norm(p.get("path", "")) != norm(proj)), None)
     if clash:  # two folders with the same name: never silently replace the other project
-        sys.exit(f"error: id '{entry['id']}' is already used by {clash['path']}; rename one of the folders")
+        raise ValueError(f"error: id '{entry['id']}' is already used by {clash['path']}; rename one of the folders")
     # same folder = same project; update it in place
     i = next((i for i, p in enumerate(projects) if norm(p.get("path", "")) == norm(proj)), None)
     if i is None:
@@ -46,8 +44,21 @@ def main(argv=None):
     elif projects[i] != entry:
         projects[i] = entry
     else:
-        return
+        return entry
     reg.write_text(json.dumps(projects, indent=2) + "\n", encoding="utf-8")
+    return entry
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("path")
+    ap.add_argument("--group", required=True, choices=["personal", "professional"])
+    ap.add_argument("--registry", default=str(KIT.parent / "projects.json"))
+    a = ap.parse_args(argv)
+    try:
+        add_project(a.path, a.group, a.registry)
+    except ValueError as e:
+        sys.exit(str(e))
 
 
 if __name__ == "__main__":

@@ -184,8 +184,27 @@ The client reconnects every 2 s if the socket drops, and treats each new snapsho
 ### Header totals (computed by the client from the cards)
 Running = count(`running`), Waiting on you = count(`needs_you`), Tokens today = sum(`tokens_today`).
 
-## 8. Open session (phase 1)
-The button copies `resume_command` to the clipboard and shows "Copied: run it in the project folder". The later phase adds `POST /api/projects/{id}/open`, which runs `wt -d <path> claude --resume <id>` (Windows Terminal). tmux isn't used, because this machine runs Claude natively on Windows.
+## 8. More endpoints (views, adding projects, opening sessions)
+
+State-changing POSTs require `Content-Type: application/json` (else 415) and, when the browser sends an `Origin`, one of the allowed origins (else 403).
+
+### `GET /api/discover` → `200`
+Every folder Claude Code has run in, from the first `cwd` of the newest transcript in each `~/.claude/projects/*` folder, newest first. Folders that no longer exist and Claude scratch workspaces (any path segment starting with `scratch`) are hidden.
+```json
+[{"path": "C:\\Users\\you\\Projects\\new-app", "sessions": 3, "last_active": "2026-12-08T10:21:31Z", "registered": false, "project_id": null}]
+```
+
+### `POST /api/projects` → `200` card
+Body `{"path": "...", "group": "personal|professional", "setup": true}`. Same logic as `kit/add-project.py` (one shared function); with `setup: false` nothing is written inside the project folder. The project goes live without a restart: it is watched, its transcripts are re-read, and every client gets a new `snapshot`. `400` with `detail` on a bad path, bad group or id clash.
+
+### `POST /api/projects/{id}/open` → `200 {"ok": true}`
+Opens a new Windows Terminal window (or `cmd` if `wt` is missing) in the project folder running `claude --resume <latest session id>`. Fixed argument list, no shell; the session id must be a UUID. `404` unknown project, `409` no session yet, `400` if the launch fails. The UI falls back to copying `resume_command`.
+
+### `GET /api/tokens?days=14` → `200`
+`[{"date": "2026-12-08", "project_id": "knee-exo", "tokens": 1400000, "cache_read": 18500000}]`, one row per local day and project, oldest first. `days` is clamped to 1–90.
+
+### `GET /api/events?limit=200&project=<id>` → `200`
+Newest first: `[{"id", "ts", "project_id", "session_id", "event", "tool_name", "file_path", "agent_type", "message"}]`. `limit` is clamped to 1–1000; events are kept 7 days.
 
 ## 9. Folder ownership
 | Folder | Owner |
