@@ -59,7 +59,9 @@ Liveness comes from `~/.claude/sessions/<pid>.json` (`pid`, `sessionId`; the `.k
 
 Project status is the most urgent of its sessions: `needs_you` > `running` > `idle`.
 - **editing**: distinct `tool_input.file_path` values from Edit, Write, MultiEdit and NotebookEdit PreToolUse events since the session's last UserPromptSubmit. Shown only while the session isn't idle. Paths are made relative to the project.
-- **subagents**: SubagentStart `agent_id`s that have no matching SubagentStop yet. All are cleared on Stop or SessionEnd.
+- **task**: the prompt text of the session's last UserPromptSubmit (shortened). Shown as "Last task" when idle.
+- **now**: `{"text", "at"}` for the main agent's latest PreToolUse in this turn (events without `agent_id`), summarised as `Tool · detail` (`Bash · npm test`, `Edit · src/a.py`). `null` when the session is idle.
+- **subagents**: every subagent started in the current turn (since the last UserPromptSubmit): `{agent_id, agent_type, job, state, doing, tokens}`. `job` is the `description` of the parent's Agent/Task call, matched by `subagent_type`. `state` is `running` until its SubagentStop (or the parent's Stop/SessionEnd), then `done`. `doing` is the summary of the subagent's latest PreToolUse (events carrying its `agent_id`). `tokens` is read from `<session>/subagents/agent-<agent_id>.jsonl`. A new prompt starts a clean list.
 
 ## 4. SQLite (`mission-control.db`, WAL)
 
@@ -153,10 +155,16 @@ Body: the raw Claude hook payload (§2). Response: `204` **always**, even for ba
     "session_id": "a91f3c2e-…",
     "last_event_at": "2026-12-08T10:14:03Z",
     "waiting_on": null,
-    "step": {"goal": "Voice assistant that runs offline", "current": "2/5 — Wake-word listener",
-             "next": ["Hook up speech-to-text", "Intent router"], "blockers": []},
-    "editing": ["src/audio/wake.py", "tests/test_wake.py"],
-    "subagents": [{"agent_id": "a3cf00…", "agent_type": "test-runner"}, {"agent_id": "a4b13c…", "agent_type": "Explore"}],
+    "step": {"goal": null, "current": null, "next": [], "blockers": []},
+    "task": "Add a wake-word listener and test it",
+    "now": {"text": "Edit · src/audio/wake.py", "at": "2026-12-08T10:14:03Z"},
+    "editing": ["src/audio/wake.py"],
+    "subagents": [
+      {"agent_id": "a3cf00…", "agent_type": "test-runner", "job": "Run the audio tests", "state": "running",
+       "doing": "Bash · pytest tests/test_wake.py", "tokens": 18400},
+      {"agent_id": "a4b13c…", "agent_type": "Explore", "job": "Find the mic input code", "state": "done",
+       "doing": null, "tokens": 9100}
+    ],
     "tokens_today": 186000,
     "cache_read_today": 2410000,
     "context_pct": 41,
@@ -165,13 +173,14 @@ Body: the raw Claude hook payload (§2). Response: `204` **always**, even for ba
   {
     "id": "expense-tracker", "group": "personal", "path": "…", "status": "idle",
     "session_id": "05de…", "last_event_at": "2026-12-06T18:02:11Z", "waiting_on": null,
-    "step": {"goal": null, "current": "3/4 — Auto-categorization", "next": [], "blockers": ["Need labelled sample transactions"]},
+    "step": {"goal": null, "current": null, "next": [], "blockers": []},
+    "task": "Auto-categorize transactions", "now": null,
     "editing": [], "subagents": [], "tokens_today": 0, "cache_read_today": 0, "context_pct": null,
     "resume_command": "claude --resume 05de…"
   }
 ]
 ```
-`session_id`, `last_event_at`, `context_pct` and `resume_command` are `null` for a project that has never had a session.
+`session_id` is the newest hook session, else the newest transcript in the project's `~/.claude/projects` folder. `session_id`, `last_event_at`, `task` and `context_pct` are `null` for a project that has never had a session, and `resume_command` is then just `"claude"`. `step` (from STATUS.md) is still sent but the UI no longer shows it.
 
 ### `GET /api/projects/{id}` → `200` one card as above, or `404 {"detail": "unknown project"}`
 
@@ -201,7 +210,7 @@ Every folder Claude Code has run in, from the first `cwd` of the newest transcri
 Body `{"path": "...", "group": "personal|professional", "setup": true}`. Same logic as `kit/add-project.py` (one shared function); with `setup: false` nothing is written inside the project folder. The project goes live without a restart: it is watched, its transcripts are re-read, and every client gets a new `snapshot`. `400` with `detail` on a bad path, bad group or id clash.
 
 ### `POST /api/projects/{id}/open` → `200 {"ok": true}`
-Opens a new Windows Terminal window (or `cmd` if `wt` is missing) in the project folder running `claude --resume <latest session id>`. Fixed argument list, no shell; the session id must be a UUID. `404` unknown project, `409` no session yet, `400` if the launch fails. The UI falls back to copying `resume_command`.
+Opens a new Windows Terminal window (or `cmd` if `wt` is missing) in the project folder running `claude --resume <latest session id>`, or a fresh `claude` when the project has no session yet. Fixed argument list, no shell; the session id must be a UUID. `404` unknown project, `400` if the launch fails. The UI falls back to copying `resume_command`.
 
 ### `GET /api/tokens?days=14` → `200`
 `[{"date": "2026-12-08", "project_id": "knee-exo", "tokens": 1400000, "cache_read": 18500000}]`, one row per local day and project, oldest first. `days` is clamped to 1–90.

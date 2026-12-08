@@ -10,31 +10,35 @@ const [running, needsYou, , idle] = MOCK_CARDS
 const NOW = Date.parse('2026-12-08T10:15:00Z')
 
 describe('Card', () => {
-  it('running: badge, next, editing, subagents, tokens, context bar', () => {
+  it('running: task, current action, subagent tree with tokens, context bar', () => {
     render(<Card card={running} now={NOW} />)
     expect(screen.getByText('Running')).toBeTruthy()
-    expect(screen.getByText('Hook up speech-to-text')).toBeTruthy()
-    expect(screen.getByText('src/audio/wake.py')).toBeTruthy()
+    expect(screen.getByText('Add a wake-word listener and test it')).toBeTruthy()
+    expect(screen.getByText('Edit · src/audio/wake.py')).toBeTruthy()
     expect(screen.getByText('test-runner')).toBeTruthy()
+    expect(screen.getByText('Run the audio tests')).toBeTruthy()
+    expect(screen.getByText('Bash · pytest tests/test_wake.py')).toBeTruthy()
+    expect(screen.getByText('18k')).toBeTruthy()
+    expect(screen.getByText('1 running · 1 done')).toBeTruthy()
     expect(screen.getByText('186k')).toBeTruthy()
     expect(screen.getByRole('meter').getAttribute('aria-valuenow')).toBe('41')
-    expect(screen.queryByText('Waiting on')).toBeNull()
+    expect(screen.queryByText('Waiting on you')).toBeNull()
   })
 
-  it('needs_you: shows WAITING ON text and "none" subagents', () => {
+  it('needs_you: shows what it is waiting on and no subagents', () => {
     render(<Card card={needsYou} now={NOW} />)
     expect(screen.getByText('Needs you')).toBeTruthy()
-    expect(screen.getByText('Waiting on')).toBeTruthy()
+    expect(screen.getByText('Waiting on you')).toBeTruthy()
     expect(screen.getByText('Approve: run pytest -x (Bash)')).toBeTruthy()
-    expect(screen.getByText('none')).toBeTruthy()
+    expect(screen.getByText('None in this turn')).toBeTruthy()
   })
 
-  it('idle: shows age and blocker, hides live sections', () => {
+  it('idle: shows age, last task, tokens and a resume button; no steps', () => {
     render(<Card card={idle} now={NOW} />)
     expect(screen.getByText('Idle 1d')).toBeTruthy()
-    expect(screen.getByText('Need labelled sample transactions')).toBeTruthy()
-    expect(screen.queryByText('Tokens today')).toBeNull()
-    expect(screen.queryByText('Subagents')).toBeNull()
+    expect(screen.getByText('Last task')).toBeTruthy()
+    expect(screen.getByText('Tokens today')).toBeTruthy()
+    expect(screen.queryByText(/Next|Blockers|Step/)).toBeNull()
     expect(screen.getByRole('button', { name: 'Resume session' })).toBeTruthy()
   })
 
@@ -59,10 +63,15 @@ describe('Card', () => {
     vi.unstubAllGlobals()
   })
 
-  it('no session yet: no button', () => {
-    render(<Card card={{ ...idle, session_id: null, last_event_at: null, resume_command: null }} now={NOW} />)
+  it('no session yet: one-click Start session opens a fresh chat', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) })
+    vi.stubGlobal('fetch', fetchMock)
+    render(<Card card={MOCK_CARDS[4]} now={NOW} />)
     expect(screen.getByText('Idle')).toBeTruthy()
-    expect(screen.queryByRole('button')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Start session' }))
+    expect(await screen.findByText('Opened in a new terminal window')).toBeTruthy()
+    expect(fetchMock).toHaveBeenCalledWith('/api/projects/new-idea/open', expect.objectContaining({ method: 'POST' }))
+    vi.unstubAllGlobals()
   })
 })
 

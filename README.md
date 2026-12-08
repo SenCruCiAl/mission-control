@@ -2,7 +2,7 @@
 
 **One local dashboard for every Claude Code session you have running.**
 
-Running Claude Code in several projects at once? Mission Control shows all of them side by side: which one is working, which one is **waiting for your approval**, what step each project is on, which files are being edited right now, which subagents are running, and how many tokens you've used today.
+Running Claude Code in several projects at once? Mission Control shows all of them side by side: which one is working, which one is **waiting for your approval**, what the main agent is doing right now, which subagents it started and what each one is doing, and how many tokens you've used today.
 
 ![Mission Control dashboard](docs/screenshot.png)
 
@@ -15,11 +15,10 @@ Running Claude Code in several projects at once? Mission Control shows all of th
 | | |
 |---|---|
 | **Live status** | Each project shows **RUNNING**, **NEEDS YOU** (with the exact permission request it's waiting on) or **IDLE**, updated instantly over a WebSocket. |
-| **Where am I?** | Current step, next steps and blockers come from a tiny `STATUS.md` in each project, which Claude keeps up to date for you. |
-| **Editing now** | The files Claude is changing in its current turn. |
-| **Subagents** | Which subagents are running right now, and of what type. |
+| **Task and now** | The prompt Claude is working on, and the action the main agent is taking right now (`Bash · npm test`, `Edit · src/app.py`). |
+| **Subagents** | A tree of every subagent started this turn: its type, its job, what it is doing right now, running or done, and its own token count. |
 | **Tokens & context** | Tokens used today per project and a context-window bar, read straight from Claude Code's own transcripts. |
-| **Open session** | One click opens a terminal window already running `claude --resume <session-id>` in that project. |
+| **One-click sessions** | **Open / Resume session** opens a terminal window already running `claude --resume <session-id>`; a project with no session yet gets **Start session**, which opens a fresh `claude` there. |
 | **Add projects from the UI** | Lists every folder you have ever run Claude Code in, including brand-new sessions; add one in a click. |
 | **Token usage view** | 14-day chart plus today / 7-day / 14-day totals per project. |
 | **Event log view** | Every prompt, tool call, subagent and permission request, newest first, filterable by project. |
@@ -36,8 +35,7 @@ Claude Code ──hook (curl, 1 s timeout)──► FastAPI server ──► SQL
 
 | Data | Comes from |
 |---|---|
-| Status, files being edited, subagents | Claude Code **hooks** → local server → SQLite |
-| Current step / next steps / blockers | `STATUS.md` in each project |
+| Status, task, current action, subagents | Claude Code **hooks** → local server → SQLite |
 | Tokens today, context % | Claude Code's transcripts in `~/.claude/projects/` |
 
 One Python process. No Docker, no Redis, no cloud. The full contract (database tables, endpoints, rules) is in [`docs/api.md`](docs/api.md).
@@ -123,10 +121,11 @@ Open **http://127.0.0.1:4820**
    - **RUNNING**: Claude is working.
    - **NEEDS YOU**: Claude is waiting for a permission or an answer; the card shows exactly what it's waiting on.
    - **IDLE**: the turn finished, the terminal was closed (detected within about 2 minutes), or nothing has happened for 30 minutes.
-4. Click **Open session**: a terminal window opens in that project, already inside the Claude Code conversation.
+4. Click **Open session** (or **Resume** / **Start session**): a terminal window opens in that project, already inside the Claude Code conversation, or a new one if there was none.
 5. New project? Open **+ Add project**, pick Personal or Professional, click **Add**. It appears immediately.
 
-### The `STATUS.md` format
+### Optional: `STATUS.md`
+The cards no longer show steps. If you still want a written plan in a project, `kit/add-project.py` (or the **Add STATUS.md + CLAUDE.md rule** box when adding from the UI) creates this file and asks Claude to keep it current:
 ```markdown
 # STATUS
 ## Goal
@@ -139,7 +138,6 @@ Voice assistant that runs offline.
 ## Blockers
 - none
 ```
-Edit it by hand any time. The card updates within a second.
 
 > **NEEDS YOU** comes from Claude Code's permission prompts. If you run Claude with `--permission-mode bypassPermissions`, it never asks, so that state never appears.
 

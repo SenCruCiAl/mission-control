@@ -7,7 +7,7 @@ import pytest
 from server import app as appmod
 
 CARD_KEYS = {"id", "group", "path", "status", "session_id", "last_event_at", "waiting_on", "step", "editing",
-             "subagents", "tokens_today", "cache_read_today", "context_pct", "resume_command"}
+             "subagents", "tokens_today", "cache_read_today", "context_pct", "resume_command", "task", "now"}
 
 
 def hook(client, env, event, sid="s1", cwd=None, **extra):
@@ -49,7 +49,8 @@ def test_card_shape_and_never_had_session(client, env):
     c = cards[0]
     assert set(c) == CARD_KEYS
     assert c["status"] == "idle" and c["group"] == "personal" and c["path"] == str(env["alpha"])
-    assert c["session_id"] is c["last_event_at"] is c["context_pct"] is c["resume_command"] is None
+    assert c["session_id"] is c["last_event_at"] is c["context_pct"] is c["task"] is c["now"] is None
+    assert c["resume_command"] == "claude"  # no session anywhere: Open starts a fresh chat
     assert c["step"] == {"goal": None, "current": None, "next": [], "blockers": []}
     assert c["editing"] == [] and c["subagents"] == [] and c["tokens_today"] == 0 and c["cache_read_today"] == 0
 
@@ -126,12 +127,36 @@ def test_editing(client, env):
 
 
 def test_subagents(client, env):
-    hook(client, env, "SubagentStart", agent_id="a1", agent_type="test-runner")
+    hook(client, env, "UserPromptSubmit", prompt="Fix the login bug\nmore detail")
+    hook(client, env, "PreToolUse", tool_name="Agent", tool_input={"subagent_type": "Explore", "description": "Find the router"})
     hook(client, env, "SubagentStart", agent_id="a2", agent_type="Explore")
+    hook(client, env, "PreToolUse", tool_name="Agent", tool_input={"subagent_type": "test-runner", "description": "Run tests"})
+    hook(client, env, "SubagentStart", agent_id="a1", agent_type="test-runner")
+    hook(client, env, "PreToolUse", agent_id="a2", agent_type="Explore", tool_name="Grep", tool_input={"pattern": "router"})
+    sub = env["claude"] / "proj" / "s1" / "subagents"
+    sub.mkdir(parents=True)
+    (sub / "agent-a1.jsonl").write_text(assistant_line("x1", env["alpha"]))
     c = hook(client, env, "SubagentStop", agent_id="a1", agent_type="test-runner")
-    assert c["subagents"] == [{"agent_id": "a2", "agent_type": "Explore"}]
+    assert c["task"] == "Fix the login bug"                      # first line of the prompt only
+    assert c["now"]["text"] == "test-runner: Run tests"          # main agent's latest action: starting a subagent
+    by = {a["agent_id"]: a for a in c["subagents"]}
+    assert by["a2"] == {"agent_id": "a2", "agent_type": "Explore", "job": "Find the router", "state": "running",
+                        "doing": "Grep · router", "tokens": 0}
+    assert by["a1"]["state"] == "done" and by["a1"]["job"] == "Run tests" and by["a1"]["tokens"] == 115
     hook(client, env, "Stop")
-    assert hook(client, env, "UserPromptSubmit")["subagents"] == []
+    c = client.get("/api/projects/alpha").json()
+    assert all(a["state"] == "done" for a in c["subagents"]) and c["now"] is None   # last turn, shown as finished
+    assert hook(client, env, "UserPromptSubmit", prompt="next")["subagents"] == []  # a new turn starts clean
+
+
+def test_main_activity_summaries(client, env):
+    hook(client, env, "UserPromptSubmit", prompt="Ship it")
+    c = hook(client, env, "PreToolUse", tool_name="Edit", tool_input={"file_path": str(env["alpha"] / "src" / "a.py")})
+    assert c["now"]["text"] == "Edit · src/a.py"
+    c = hook(client, env, "PreToolUse", tool_name="Bash", tool_input={"command": "npm test\necho second line"})
+    assert c["now"]["text"] == "Bash · npm test"
+    c = hook(client, env, "PreToolUse", tool_name="mcp__github__create_issue", tool_input={})
+    assert c["now"]["text"] == "create_issue"
 
 
 @pytest.mark.parametrize("cwd,ok", [("{alpha}", True), ("{alpha}/sub/dir", True), ("{alpha}\\", True),
@@ -301,7 +326,8 @@ def test_post_guards(client, env):
 def test_open_session_launches_latest_session(client, env, monkeypatch):
     calls = []
     monkeypatch.setattr(appmod.extra, "open_session", lambda path, sid: calls.append((path, sid)))
-    assert client.post("/api/projects/alpha/open", json={}).status_code == 409   # no session yet
+    assert client.post("/api/projects/alpha/open", json={}).json() == {"ok": True}  # no session: fresh chat
+    assert calls.pop() == (str(env["alpha"]), None)
     sid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
     hook(client, env, "Stop", sid=sid)
     assert client.post("/api/projects/alpha/open", json={}).json() == {"ok": True}

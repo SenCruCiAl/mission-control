@@ -1,18 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Background, BackgroundVariant, ReactFlow, ReactFlowProvider, useReactFlow } from '@xyflow/react'
+import { useEffect, useState } from 'react'
 import Card from './Card.jsx'
 import { AddProject, EventLog, TokenView } from './Views.jsx'
 import { formatTokens, subscribe, totals } from './api.js'
 
-const COLS = 3
-const COL_W = 520
-const ROW_H = 700
 const STATUS_TEXT = { running: 'running', needs_you: 'needs you', idle: 'idle' }
-
-function ProjectNode({ data }) {
-  return <Card card={data.card} now={data.now} />
-}
-const nodeTypes = { project: ProjectNode }
 
 export function Header({ cards, online = true }) {
   const t = totals(cards)
@@ -64,36 +55,25 @@ function Sidebar({ cards, view, setView, selected, onPick }) {
   )
 }
 
-function Dashboard() {
+export default function App() {
   const [cards, setCards] = useState([])
   const [view, setView] = useState('flow')
   const [selected, setSelected] = useState(null)
-  const flow = useReactFlow()
 
   const [online, setOnline] = useState(true)
-  const [tick, setTick] = useState(0)
+  const [, setTick] = useState(0) // re-render every minute so ages stay fresh
   useEffect(() => subscribe(setCards, { onStatus: setOnline }), [])
   useEffect(() => {
     const id = setInterval(() => setTick((t) => t + 1), 60_000) // keep "Idle 5m" ages fresh
     return () => clearInterval(id)
   }, [])
 
-  const nodes = useMemo(() => {
-    const now = Date.now()
-    return cards.map((card, i) => ({
-      id: card.id,
-      type: 'project',
-      position: { x: (i % COLS) * COL_W, y: Math.floor(i / COLS) * ROW_H },
-      data: { card, now },
-    }))
-  }, [cards, tick])
-
   const pick = (id) => {
     setSelected(id)
     setView('flow')
-    // let the flow view mount before panning
-    const duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 400
-    requestAnimationFrame(() => flow.fitView({ nodes: [{ id }], duration, maxZoom: 1 }))
+    // let the grid mount, then bring the card into view
+    const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+    requestAnimationFrame(() => document.getElementById(`card-${id}`)?.scrollIntoView({ behavior, block: 'nearest' }))
   }
 
   return (
@@ -103,10 +83,9 @@ function Dashboard() {
         <Header cards={cards} online={online} />
         {view === 'flow' ? (
           <div className="canvas">
-            <ReactFlow nodes={nodes} nodeTypes={nodeTypes} nodesDraggable={false} nodesConnectable={false}
-              fitView fitViewOptions={{ maxZoom: 1 }} minZoom={0.3} proOptions={{ hideAttribution: true }}>
-              <Background variant={BackgroundVariant.Dots} gap={24} size={1.2} color="#3a414d" />
-            </ReactFlow>
+            <div className="grid">
+              {cards.map((card) => <Card key={card.id} card={card} now={Date.now()} />)}
+            </div>
           </div>
         ) : view === 'tokens' ? (
           <TokenView cards={cards} />
@@ -116,17 +95,9 @@ function Dashboard() {
           <AddProject />
         )}
         <footer>
-          Data: STATUS.md (steps) · hooks → SQLite (live status, files, subagents) · ~/.claude/projects/*.jsonl (tokens)
+          Data: hooks → SQLite (live status, activity, subagents) · ~/.claude/projects/*.jsonl (tokens)
         </footer>
       </main>
     </div>
-  )
-}
-
-export default function App() {
-  return (
-    <ReactFlowProvider>
-      <Dashboard />
-    </ReactFlowProvider>
   )
 }

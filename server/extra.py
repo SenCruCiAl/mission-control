@@ -82,6 +82,22 @@ def events(conn, limit: int, project: str | None) -> list[dict]:
     return [dict(r) for r in conn.execute(q, ((project,) if project else ()) + (limit,))]
 
 
+def summarize(tool: str | None, ti: dict, root: str) -> str | None:
+    """One short line for a tool call: 'Bash · npm test', 'Edit · src/app.py', 'Explore: find the router'."""
+    if not tool:
+        return None
+    if tool in ("Agent", "Task"):
+        return f"{ti.get('subagent_type') or 'agent'}: {ti.get('description') or ''}".strip().rstrip(":")[:120]
+    arg = next((v for k in ("command", "file_path", "notebook_path", "pattern", "url", "query", "description")
+                if isinstance(v := ti.get(k), str) and v.strip()), "")
+    arg = arg.strip().splitlines()[0] if arg else ""
+    r = root.replace("\\", "/").rstrip("/") + "/"
+    if arg.replace("\\", "/").lower().startswith(r.lower()):
+        arg = arg.replace("\\", "/")[len(r):]
+    name = tool.split("__")[-1] if tool.startswith("mcp__") else tool
+    return (f"{name} · {arg}" if arg else name)[:120]
+
+
 def _pid_alive(pid: int) -> bool:
     if sys.platform == "win32":
         import ctypes
@@ -122,17 +138,18 @@ def live_session_ids(sessions_dir: Path) -> set[str] | None:
     return live
 
 
-def open_session(path: str, session_id: str) -> None:
-    """Open a new terminal window in `path` running `claude --resume <id>`. Fixed argv, never a shell string."""
-    if not UUID.fullmatch(session_id or ""):
+def open_session(path: str, session_id: str | None) -> None:
+    """Open a new terminal window in `path` running `claude --resume <id>`, or a fresh `claude` when there is
+    no session yet. Fixed argv, never a shell string."""
+    if session_id is not None and not UUID.fullmatch(session_id):
         raise ValueError("bad session id")
     if ";" in path or not Path(path).is_dir():  # ';' would split a Windows Terminal command line
         raise ValueError("bad project path")
     if sys.platform != "win32":
         raise RuntimeError("opening a terminal is only implemented for Windows")
-    claude = shutil.which("claude") or "claude"
+    cmd = [shutil.which("claude") or "claude"] + (["--resume", session_id] if session_id else [])
     wt = shutil.which("wt")
     if wt:
-        subprocess.Popen([wt, "-w", "new", "-d", path, claude, "--resume", session_id])
+        subprocess.Popen([wt, "-w", "new", "-d", path, *cmd])
     else:
-        subprocess.Popen(["cmd", "/c", "start", "", "/D", path, "cmd", "/k", claude, "--resume", session_id])
+        subprocess.Popen(["cmd", "/c", "start", "", "/D", path, "cmd", "/k", *cmd])

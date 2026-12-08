@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -78,17 +79,77 @@ def _editing(sid: str, project_path: str) -> list[str]:
     return list(dict.fromkeys(_rel(r["file_path"], project_path) for r in rows))
 
 
-def _subagents(sid: str) -> list[dict]:
-    running: dict = {}
-    for r in state["conn"].execute(
-            "SELECT event, agent_id, agent_type FROM events WHERE session_id=? AND agent_id IS NOT NULL "
-            "AND event IN ('SubagentStart','SubagentStop') AND id > COALESCE((SELECT MAX(id) FROM events "
-            "WHERE session_id=? AND event IN ('Stop','SessionEnd')), 0) ORDER BY id", (sid, sid)):
-        if r["event"] == "SubagentStart":
-            running[r["agent_id"]] = {"agent_id": r["agent_id"], "agent_type": r["agent_type"]}
-        else:
-            running.pop(r["agent_id"], None)
-    return list(running.values())
+def _event_text(ev: str, body: dict, ti: dict, root: str) -> str | None:
+    """What the event says, in one line: the permission request, the prompt, or the tool call."""
+    if ev == "Notification":
+        return _s(body.get("message"))
+    if ev == "UserPromptSubmit":
+        prompt = (_s(body.get("prompt")) or "").strip()
+        return prompt.splitlines()[0][:160] if prompt else None
+    if ev == "PreToolUse":
+        return extra.summarize(_s(body.get("tool_name")), ti, root)
+    return None
+
+
+def _turn(sid: str, live: bool) -> dict:
+    """The session's current turn: the task, the main agent's latest action, and every subagent it started."""
+    conn = state["conn"]
+    start = conn.execute("SELECT id, message FROM events WHERE session_id=? AND event='UserPromptSubmit' "
+                         "ORDER BY id DESC LIMIT 1", (sid,)).fetchone()
+    now, pending, agents = None, [], {}
+    for r in conn.execute("SELECT * FROM events WHERE session_id=? AND id >= ? ORDER BY id",
+                          (sid, start["id"] if start else 0)):
+        ev, aid = r["event"], r["agent_id"]
+        if ev == "PreToolUse" and not aid:
+            now = {"text": r["message"], "at": r["ts"]}
+            if r["tool_name"] in ("Agent", "Task"):
+                pending.append(r["message"])  # "Explore: find the router" -> matched to the next SubagentStart
+        elif ev == "SubagentStart" and aid:
+            job = next((m for m in pending if m and m.split(":")[0] == r["agent_type"]), pending[0] if pending else None)
+            if job in pending:
+                pending.remove(job)
+            agents[aid] = {"agent_id": aid, "agent_type": r["agent_type"] or "agent",
+                           "job": job.split(":", 1)[1].strip() if job and ":" in job else job,
+                           "state": "running", "doing": None, "tokens": 0}
+        elif ev == "PreToolUse" and aid in agents:
+            agents[aid]["doing"] = r["message"]
+        elif ev == "SubagentStop" and aid in agents:
+            agents[aid]["state"] = "done"
+    for a in agents.values():
+        if not live:
+            a["state"] = "done"
+        a["tokens"] = _agent_tokens(sid, a["agent_id"])
+    return {"task": start["message"] if start else None, "now": now if live else None, "subagents": list(agents.values())}
+
+
+_SAFE_ID = re.compile(r"[A-Za-z0-9_-]{1,80}")
+_agent_cache: dict = {}  # transcript path -> ((mtime, size), tokens)
+
+
+def _agent_tokens(sid: str, aid: str) -> int:
+    """Tokens a subagent has used so far, from its own transcript <session>/subagents/agent-<id>.jsonl."""
+    if not (_SAFE_ID.fullmatch(sid) and _SAFE_ID.fullmatch(aid)):  # ids go into a glob pattern
+        return 0
+    total = 0
+    for f in state["claude_dir"].glob(f"*/{sid}/subagents/agent-{aid}.jsonl"):
+        try:
+            st = f.stat()
+            key = (st.st_mtime_ns, st.st_size)
+            hit = _agent_cache.get(str(f))
+            if not hit or hit[0] != key:
+                rows = read_usage_from(f, 0)[0]
+                hit = _agent_cache[str(f)] = (key, sum(r["input"] + r["cache_creation"] + r["output"] for r in rows))
+            total += hit[1]
+        except OSError:
+            continue
+    return total
+
+
+def _last_transcript_session(pid: str) -> str | None:
+    """Latest main-session id seen in transcripts: lets projects added later open with one click."""
+    r = state["conn"].execute("SELECT session_id FROM token_usage WHERE project_id=? AND is_subagent=0 "
+                              "ORDER BY ts DESC LIMIT 1", (pid,)).fetchone()
+    return r["session_id"] if r else None
 
 
 def _context_pct(transcript_path: str | None) -> int | None:
@@ -125,23 +186,26 @@ def _tokens_today(pid: str) -> tuple[int, int]:
 def card(p: dict) -> dict:
     sessions = _sessions(p["id"])
     active = [s for s, st in sessions if st != "idle"]
-    editing, subagents = [], []
+    editing = []
     for s in active:
         editing += [f for f in _editing(s["session_id"], p["path"]) if f not in editing]
-        subagents += _subagents(s["session_id"])
     latest = sessions[0][0] if sessions else None
+    focus = active[0] if active else latest  # the session whose turn the card describes
+    turn = _turn(focus["session_id"], bool(active)) if focus else {"task": None, "now": None, "subagents": []}
+    sid = latest["session_id"] if latest else _last_transcript_session(p["id"])
     tokens, cache = _tokens_today(p["id"])
     return {
         "id": p["id"], "group": p["group"], "path": p["path"],
         "status": max((st for _, st in sessions), key=RANK.get, default="idle"),
-        "session_id": latest["session_id"] if latest else None,
+        "session_id": sid,
         "last_event_at": latest["last_event_at"] if latest else None,
         "waiting_on": next((s["waiting_on"] for s, st in sessions if st == "needs_you"), None),
         "step": status_md.parse(Path(p["path"]) / "STATUS.md"),
-        "editing": editing, "subagents": subagents,
+        "task": turn["task"], "now": turn["now"],
+        "editing": editing, "subagents": turn["subagents"],
         "tokens_today": tokens, "cache_read_today": cache,
         "context_pct": _context_pct(latest["transcript_path"]) if latest else None,
-        "resume_command": f"claude --resume {latest['session_id']}" if latest else None,
+        "resume_command": f"claude --resume {sid}" if sid else "claude",
     }
 
 
@@ -178,7 +242,7 @@ async def handle_hook(body) -> None:
         "INSERT INTO events (session_id, project_id, event, tool_name, file_path, agent_id, agent_type, message, ts) "
         "VALUES (?,?,?,?,?,?,?,?,?)",
         (sid, p["id"], ev, _s(body.get("tool_name")), _s(ti.get("file_path")) or _s(ti.get("notebook_path")),
-         _s(body.get("agent_id")), _s(body.get("agent_type")), _s(body.get("message")), ts))
+         _s(body.get("agent_id")), _s(body.get("agent_type")), _event_text(ev, body, ti, p["path"]), ts))
     if ev == "Notification":
         status, waiting = "needs_you", _s(body.get("message"))
     elif ev in RUNNING or ev in IDLE:
@@ -414,11 +478,9 @@ async def open_project(pid: str, request: Request):
     _guard(request)
     if pid not in state["by_id"]:
         raise HTTPException(404, "unknown project")
-    sessions = _sessions(pid)
-    if not sessions:
-        raise HTTPException(409, "no session yet")
+    sid = card(state["by_id"][pid])["session_id"]  # hook session, else latest transcript, else None = new chat
     try:
-        extra.open_session(state["by_id"][pid]["path"], sessions[0][0]["session_id"])
+        extra.open_session(state["by_id"][pid]["path"], sid)
     except (ValueError, RuntimeError, OSError) as e:
         raise HTTPException(400, str(e))
     return {"ok": True}

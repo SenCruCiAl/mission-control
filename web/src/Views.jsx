@@ -115,7 +115,7 @@ export function EventLog({ cards }) {
 
 function AddControls({ path, onAdded }) {
   const [group, setGroup] = useState('personal')
-  const [setup, setSetup] = useState(true)
+  const [setup, setSetup] = useState(false)
   const [msg, setMsg] = useState('')
   const add = async () => {
     setMsg('Adding…')
