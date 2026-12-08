@@ -182,3 +182,58 @@ def test_jsonl_startup_ingest_live_updates_and_context(env):
         with main.open("a", encoding="utf-8") as f:
             f.write(assistant_line("m3", env["alpha"], usage={"input_tokens": 82000}))
         assert wait_for(lambda: get()["context_pct"] == 41)
+
+
+# --- reviewer fixes -------------------------------------------------------------------------------------------
+
+def test_ws_rejects_foreign_origin(client):
+    from starlette.websockets import WebSocketDisconnect
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/ws", headers={"Origin": "https://evil.example"}) as ws:
+            ws.receive_json()
+    with client.websocket_connect("/ws", headers={"Origin": "http://127.0.0.1:4820"}) as ws:
+        assert ws.receive_json()["type"] == "snapshot"
+
+
+def test_foreign_host_rejected(client):
+    assert client.get("/api/projects", headers={"Host": "evil.example"}).status_code == 400
+
+
+def test_hook_ignores_non_json_content_type(client, env):
+    body = json.dumps({"hook_event_name": "Notification", "session_id": "s1", "cwd": str(env["alpha"]),
+                       "message": "FORGED"})
+    assert client.post("/hook", content=body, headers={"Content-Type": "text/plain"}).status_code == 204
+    assert client.get("/api/projects/alpha").json()["session_id"] is None
+
+
+def test_transcript_path_outside_claude_dir_ignored(client, env):
+    for bad in (r"\host\share\x.jsonl", str(env["tmp"] / "x.jsonl"), str(env["claude"] / ".." / "x.jsonl")):
+        hook(client, env, "PreToolUse", transcript_path=bad)
+        import sqlite3  # own connection: the app's belongs to the server thread
+        with sqlite3.connect(env["tmp"] / "mc.db") as db:
+            assert db.execute("SELECT transcript_path FROM sessions").fetchone()[0] is None
+
+
+def test_unreadable_transcript_does_not_break_card(client, env):
+    folder = env["claude"] / "proj" / "s1.jsonl"
+    folder.mkdir(parents=True)  # a directory where a file is expected
+    c = hook(client, env, "PreToolUse", transcript_path=str(folder))
+    assert c["status"] == "running" and c["context_pct"] is None
+
+
+def test_notebook_edit_shows_in_editing(client, env):
+    hook(client, env, "UserPromptSubmit")
+    c = hook(client, env, "PreToolUse", tool_name="NotebookEdit",
+             tool_input={"notebook_path": str(env["alpha"] / "nb.ipynb")})
+    assert c["editing"] == ["nb.ipynb"]
+
+
+def test_invalid_projects_entries_skipped(env, monkeypatch):
+    reg = env["tmp"] / "bad.json"
+    reg.write_text(json.dumps([{"id": "ok", "path": str(env["alpha"]), "group": "personal"},
+                               {"id": "typo", "path": str(env["beta"]), "group": "work"}, "junk"]))
+    monkeypatch.setenv("MC_PROJECTS", str(reg))
+    from fastapi.testclient import TestClient
+    from server.app import app
+    with TestClient(app) as c:
+        assert [p["id"] for p in c.get("/api/projects").json()] == ["ok"]

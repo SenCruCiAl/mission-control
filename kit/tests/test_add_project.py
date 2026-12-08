@@ -87,3 +87,13 @@ def test_registry_keeps_other_entries_and_updates_group(env):
     run(proj, reg)
     run(proj, reg, group="professional")
     assert json.loads(reg.read_text()) == [other, {"id": "my-proj", "path": str(proj.resolve()), "group": "professional"}]
+
+
+def test_same_folder_name_elsewhere_is_refused(env, tmp_path):
+    proj, reg = env
+    other = tmp_path / "elsewhere" / "my-proj"
+    other.mkdir(parents=True)
+    assert run(proj, reg).returncode == 0
+    r = run(other, reg)
+    assert r.returncode != 0 and "already used" in r.stderr
+    assert [p["path"] for p in json.loads(reg.read_text())] == [str(proj)]

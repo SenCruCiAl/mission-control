@@ -3,32 +3,51 @@ import json
 from pathlib import Path
 
 SMALL, BIG = 200_000, 1_000_000
+TAIL_BYTES = 1 << 20  # context % only needs the last messages; transcripts reach 40+ MB
 
 
-def _assistant_lines(jsonl_path: Path):
+def _assistant_lines(data: bytes):
     # errors="replace": a non-UTF-8 byte must not kill the whole file
-    with open(jsonl_path, encoding="utf-8", errors="replace") as f:
-        for line in f:
-            try:
-                d = json.loads(line)
-            except ValueError:
-                continue  # half-written or junk line
-            if isinstance(d, dict) and d.get("type") == "assistant" and isinstance(d.get("message"), dict):
-                yield d
+    for line in data.decode("utf-8", errors="replace").splitlines():
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue  # half-written or junk line
+        if isinstance(d, dict) and d.get("type") == "assistant" and isinstance(d.get("message"), dict):
+            yield d
+
+
+def _int(v) -> int:
+    return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
 
 
 def _usage(m: dict) -> dict:
-    u = m.get("usage") or {}
-    return {k: u.get(src) or 0 for k, src in (
+    u = m.get("usage")
+    u = u if isinstance(u, dict) else {}
+    return {k: _int(u.get(src)) for k, src in (
         ("input", "input_tokens"), ("output", "output_tokens"),
         ("cache_read", "cache_read_input_tokens"), ("cache_creation", "cache_creation_input_tokens"))}
 
 
 def read_usage(jsonl_path: Path) -> list[dict]:
     path = Path(jsonl_path)
+    return _rows(path, path.read_bytes())
+
+
+def read_usage_from(jsonl_path: Path, offset: int = 0) -> tuple[list[dict], int]:
+    """Incremental read: rows from complete lines after `offset`, and the offset to resume from."""
+    path = Path(jsonl_path)
+    with open(path, "rb") as f:
+        f.seek(offset)
+        data = f.read()
+    end = data.rfind(b"\n") + 1  # a line still being written is read next time
+    return _rows(path, data[:end]), offset + end
+
+
+def _rows(path: Path, data: bytes) -> list[dict]:
     is_sub = "subagents" in path.parent.parts
     rows = {}
-    for d in _assistant_lines(path):
+    for d in _assistant_lines(data):
         m = d["message"]
         if not m.get("id"):
             continue
@@ -42,8 +61,11 @@ def context_used(jsonl_path: Path) -> dict | None:
     path = Path(jsonl_path)
     if "subagents" in path.parent.parts:
         return None
-    last, peak = None, 0
-    for d in _assistant_lines(path):
+    with open(path, "rb") as f:
+        f.seek(max(0, f.seek(0, 2) - TAIL_BYTES))
+        data = f.read()
+    last, peak = None, 0  # shortcut: peak only sees the tail, enough to detect a 1M window in practice
+    for d in _assistant_lines(data):
         u = _usage(d["message"])
         last = (u["input"] + u["cache_read"] + u["cache_creation"], d["message"].get("model") or "")
         peak = max(peak, last[0])

@@ -38,12 +38,13 @@ If the server is down, the connection is refused instantly. If it hangs, curl gi
 |---|---|---|
 | `hook_event_name` | all | event type |
 | `session_id`, `cwd`, `transcript_path` | all | session → project mapping |
-| `tool_name`, `tool_input.file_path` | Pre/PostToolUse | "editing now" (tool in Edit, Write, MultiEdit, NotebookEdit) |
+| `tool_name`, `tool_input.file_path` (`tool_input.notebook_path` for NotebookEdit) | Pre/PostToolUse | "editing now" (tool in Edit, Write, MultiEdit, NotebookEdit) |
 | `agent_id`, `agent_type` | SubagentStart/Stop | running subagents |
 | `message` | Notification | "waiting on" text, e.g. a permission request |
 | `source` (startup/resume/…), `reason` | SessionStart / SessionEnd | lifecycle |
 
 The server must tolerate missing or unknown fields, because the payload format can change between versions.
+`transcript_path` is stored only if it lies inside the Claude projects dir (anything else, e.g. a UNC path, becomes null).
 
 ## 3. Status rules (per session, then per project)
 
@@ -76,7 +77,7 @@ CREATE TABLE token_usage (
 CREATE INDEX events_session_ts ON events(session_id, ts);
 CREATE INDEX usage_project_ts ON token_usage(project_id, ts);
 ```
-On startup, delete events older than 7 days. Token rows are kept because Claude deletes old transcripts after 30 days by default, and the later "token usage per day" view needs the history.
+Events older than 7 days are deleted at startup and on every 60 s tick. Timestamps are stored with milliseconds (`2026-12-08T10:14:03.512Z`). Token rows are kept because Claude deletes old transcripts after 30 days by default, and the later "token usage per day" view needs the history.
 
 ## 5. Tokens (Subagent B, `server/tokens/`)
 
@@ -96,11 +97,14 @@ def context_used(jsonl_path: Path) -> dict | None
     # from the LAST assistant line of a main (non-subagent) transcript:
     # {"used": input + cache_read + cache_creation, "window": 200_000 or 1_000_000, "pct": int 0-100}
     # window = 1_000_000 if model id contains "[1m]" or used ever exceeded 200_000, else 200_000
+def read_usage_from(jsonl_path: Path, offset: int = 0) -> tuple[list[dict], int]
+    # same rows, only from complete lines after byte `offset`; returns the offset to resume from (used by the server)
     # pct = floor(used * 100 / window), capped at 100. Returns None for subagent files or files with no assistant line.
 ```
 Definitions:
 - **tokens_today** = sum of `input + cache_creation + output` for rows whose `ts` falls on today's **local** date. Cache reads are excluded: they are re-reads of the same context and would inflate the number about 10×. They are reported separately as `cache_read_today`.
-- **context_pct** = `context_used` of the project's most recent session.
+- **context_pct** = `context_used` of the project's most recent session (reads only the last 1 MB of the transcript).
+- At startup the server re-reads transcripts modified in the last 30 days, so days the server was off still get token rows.
 
 ## 6. STATUS.md (Subagent D, `kit/`)
 
@@ -133,7 +137,7 @@ The script is idempotent: running it twice changes nothing.
 All JSON. All times are ISO-8601 UTC strings.
 
 ### `POST /hook`
-Body: the raw Claude hook payload (§2). Response: `204` **always**, even for bad or unknown input. The handler stores the event, updates the session and pushes the changed card. Target response time is under 50 ms.
+Body: the raw Claude hook payload (§2). Response: `204` **always**, even for bad or unknown input, and it is sent **before** processing (the event is stored and pushed in a background task). Requests whose Content-Type is not `application/json` are ignored, so a web page cannot forge events.
 
 ### `GET /api/projects` → `200`
 ```json
@@ -171,7 +175,7 @@ Body: the raw Claude hook payload (§2). Response: `204` **always**, even for ba
 ### `GET /api/health` → `200 {"ok": true, "projects": 4, "db": "mission-control.db"}`
 
 ### `WS /ws`
-Server → client only.
+Server → client only. A browser connection whose `Origin` is not `http://127.0.0.1:4820`, `http://localhost:4820` or the Vite dev port 5173 is closed with code 1008. All HTTP/WS requests must use Host `127.0.0.1` or `localhost` (DNS-rebinding guard).
 - On connect: `{"type": "snapshot", "projects": [ <card>, … ]}`
 - On any change (hook event, STATUS.md edit, jsonl change): `{"type": "project", "project": <card>}`, the full card that replaces the old one.
 

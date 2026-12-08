@@ -7,10 +7,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from starlette.background import BackgroundTask
 from fastapi.staticfiles import StaticFiles
 
 from server import db, status_md, watcher
-from server.tokens.reader import context_used, read_usage
+from server.tokens.reader import context_used, read_usage_from
 
 log = logging.getLogger("mission-control")
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,6 +22,9 @@ IDLE = {"SessionStart", "Stop", "SessionEnd"}
 RANK = {"idle": 0, "running": 1, "needs_you": 2}
 IDLE_AFTER = timedelta(minutes=30)
 TICK_SECONDS = 60
+BACKFILL_DAYS = 30
+# browsers send Origin; a page on any other site must not read the dashboard (non-browser clients send none)
+ALLOWED_ORIGINS = {f"http://{h}:{port}" for h in ("127.0.0.1", "localhost") for port in (4820, 5173)}
 
 state: dict = {}
 _ctx_cache: dict = {}  # transcript path -> ((mtime, size), pct): avoid re-reading big transcripts on every hook
@@ -49,8 +54,8 @@ def _session_status(s, now) -> str:
 
 def _sessions(pid: str):
     now = datetime.now(timezone.utc)
-    rows = state["conn"].execute(
-        "SELECT * FROM sessions WHERE project_id=? ORDER BY last_event_at DESC", (pid,)).fetchall()
+    rows = state["conn"].execute(  # older sessions are idle anyway; the cap keeps cards cheap
+        "SELECT * FROM sessions WHERE project_id=? ORDER BY last_event_at DESC, rowid DESC LIMIT 20", (pid,)).fetchall()
     return [(s, _session_status(s, now)) for s in rows]
 
 
@@ -89,7 +94,10 @@ def _context_pct(transcript_path: str | None) -> int | None:
     key = (st.st_mtime_ns, st.st_size)
     hit = _ctx_cache.get(transcript_path)
     if not hit or hit[0] != key:
-        c = context_used(Path(transcript_path))
+        try:
+            c = context_used(Path(transcript_path))
+        except Exception:  # a folder, locked or vanished file must not break the card
+            c = None
         hit = _ctx_cache[transcript_path] = (key, c["pct"] if c else None)
     return hit[1]
 
@@ -143,6 +151,12 @@ def _s(v):
     return v if isinstance(v, str) else None
 
 
+def _transcript(v) -> str | None:
+    """Only trust transcript paths inside the Claude projects dir (blocks UNC/arbitrary paths)."""
+    v, root = _s(v), _norm(str(state["claude_dir"])).lower() + "/"
+    return v if v and _norm(v).lower().startswith(root) and ".." not in v else None
+
+
 async def handle_hook(body) -> None:
     if not isinstance(body, dict):
         return
@@ -152,10 +166,11 @@ async def handle_hook(body) -> None:
         return
     conn, ts = state["conn"], db.now_iso()
     ti = body.get("tool_input")
+    ti = ti if isinstance(ti, dict) else {}
     conn.execute(
         "INSERT INTO events (session_id, project_id, event, tool_name, file_path, agent_id, agent_type, message, ts) "
         "VALUES (?,?,?,?,?,?,?,?,?)",
-        (sid, p["id"], ev, _s(body.get("tool_name")), _s(ti.get("file_path")) if isinstance(ti, dict) else None,
+        (sid, p["id"], ev, _s(body.get("tool_name")), _s(ti.get("file_path")) or _s(ti.get("notebook_path")),
          _s(body.get("agent_id")), _s(body.get("agent_type")), _s(body.get("message")), ts))
     if ev == "Notification":
         status, waiting = "needs_you", _s(body.get("message"))
@@ -169,7 +184,7 @@ async def handle_hook(body) -> None:
         "VALUES (?,?,?,?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET project_id=excluded.project_id, "
         "status=excluded.status, waiting_on=excluded.waiting_on, last_event_at=excluded.last_event_at, "
         "transcript_path=COALESCE(excluded.transcript_path, sessions.transcript_path)",
-        (sid, p["id"], status, waiting, _s(body.get("transcript_path")), ts, ts))
+        (sid, p["id"], status, waiting, _transcript(body.get("transcript_path")), ts, ts))
     conn.commit()
     await push(p)
 
@@ -186,7 +201,7 @@ def ingest_usage(rows: list[dict]) -> set[str]:
         except (KeyError, TypeError, ValueError):
             continue
         cur = conn.execute(
-            "INSERT OR IGNORE INTO token_usage VALUES (?,?,?,?,?,?,?,?,?,?)",
+            "INSERT OR REPLACE INTO token_usage VALUES (?,?,?,?,?,?,?,?,?,?)",  # last line of a response wins
             (r["message_id"], r["session_id"], p["id"], r.get("model"), r["ts"], r.get("input"), r.get("output"),
              r.get("cache_read"), r.get("cache_creation"), int(bool(r.get("is_subagent")))))
         if cur.rowcount:
@@ -201,8 +216,11 @@ async def handle_path(path: Path) -> None:
         if p:
             await push(p)
         return
-    rows = await asyncio.to_thread(read_usage, path)  # file read off-loop; DB writes stay on the loop
-    for pid in ingest_usage(rows):
+    key = str(path)
+    rows, end = await asyncio.to_thread(read_usage_from, path, state["offsets"].get(key, 0))  # off-loop read
+    changed = ingest_usage(rows)
+    state["offsets"][key] = end  # only after a successful insert, so a DB error retries these lines
+    for pid in changed:
         await push(state["by_id"][pid])
 
 
@@ -223,6 +241,7 @@ async def _consume() -> None:
 async def tick(last: dict) -> list[str]:
     """Re-apply the 30-minute idle rule; push cards whose status changed."""
     changed = []
+    db.prune(state["conn"])
     for p in state["projects"]:
         st = project_status(p["id"])
         if last.get(p["id"]) != st:
@@ -245,15 +264,18 @@ async def _ticker() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     projects_file = Path(os.environ.get("MC_PROJECTS", ROOT / "projects.json"))
-    projects = json.loads(projects_file.read_text(encoding="utf-8")) if projects_file.exists() else []
+    raw = json.loads(projects_file.read_text(encoding="utf-8")) if projects_file.exists() else []
+    projects = [p for p in raw if _valid(p)]
     db_path = os.environ.get("MC_DB", str(ROOT / "mission-control.db"))
     claude_dir = Path(os.environ.get("MC_CLAUDE_DIR", Path.home() / ".claude" / "projects"))
     state.update(conn=db.connect(db_path, projects), projects=projects, by_id={p["id"]: p for p in projects},
-                 clients=set(), queue=asyncio.Queue(), db_path=db_path)
-    today = datetime.now().date()
+                 clients=set(), queue=asyncio.Queue(), db_path=db_path,
+                 claude_dir=claude_dir, offsets={})
+    # backfill: token rows outlive transcripts (Claude deletes them after 30 days); replaces are idempotent
+    since = (datetime.now() - timedelta(days=BACKFILL_DAYS)).timestamp()
     if claude_dir.is_dir():
         for f in claude_dir.rglob("*.jsonl"):
-            if datetime.fromtimestamp(f.stat().st_mtime).date() == today:
+            if f.stat().st_mtime >= since:
                 state["queue"].put_nowait(str(f))
     obs = watcher.start(asyncio.get_running_loop(), state["queue"], [p["path"] for p in projects], claude_dir)
     tasks = [asyncio.create_task(_consume()), asyncio.create_task(_ticker())]
@@ -268,20 +290,37 @@ async def lifespan(app: FastAPI):
         _ctx_cache.clear()
 
 
+def _valid(p) -> bool:
+    ok = (isinstance(p, dict) and isinstance(p.get("id"), str) and isinstance(p.get("path"), str)
+          and p.get("group") in ("personal", "professional"))
+    if not ok:
+        log.warning("projects.json: skipping invalid entry %r", p)
+    return ok
+
+
 app = FastAPI(lifespan=lifespan)
+# DNS-rebinding guard: only answer requests addressed to this machine ("testserver" = FastAPI TestClient)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 
 
 @app.post("/hook")
 async def hook(request: Request):
+    # curl sends application/json; a cross-site browser form/text POST can't without a CORS preflight
+    if not request.headers.get("content-type", "").startswith("application/json"):
+        return Response(status_code=204)
     try:
         body = await request.json()
     except Exception:  # garbage body: still 204
-        body = None
+        return Response(status_code=204)
+    # respond first, process after: Claude's curl never waits on DB writes or WebSocket pushes
+    return Response(status_code=204, background=BackgroundTask(_safe_hook, body))
+
+
+async def _safe_hook(body) -> None:
     try:
         await handle_hook(body)
     except Exception:
         log.exception("hook failed")
-    return Response(status_code=204)
 
 
 @app.get("/api/projects")
@@ -303,6 +342,10 @@ async def health():
 
 @app.websocket("/ws")
 async def ws(websocket: WebSocket):
+    origin = websocket.headers.get("origin")
+    if origin is not None and origin not in ALLOWED_ORIGINS:
+        await websocket.close(code=1008)
+        return
     await websocket.accept()
     snapshot = {"type": "snapshot", "projects": [card(p) for p in state["projects"]]}
     state["clients"].add(websocket)

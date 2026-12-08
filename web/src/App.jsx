@@ -13,7 +13,7 @@ function ProjectNode({ data }) {
 }
 const nodeTypes = { project: ProjectNode }
 
-export function Header({ cards }) {
+export function Header({ cards, online = true }) {
   const t = totals(cards)
   return (
     <header className="top">
@@ -22,6 +22,7 @@ export function Header({ cards }) {
         <li>Running <b>{t.running}</b></li>
         <li>Waiting on you <b>{t.waiting}</b></li>
         <li>Tokens today <b>{formatTokens(t.tokens)}</b></li>
+        {!online && <li className="offline" role="status">Disconnected: showing last known data</li>}
       </ul>
     </header>
   )
@@ -68,7 +69,13 @@ function Dashboard() {
   const [selected, setSelected] = useState(null)
   const flow = useReactFlow()
 
-  useEffect(() => subscribe(setCards), [])
+  const [online, setOnline] = useState(true)
+  const [tick, setTick] = useState(0)
+  useEffect(() => subscribe(setCards, { onStatus: setOnline }), [])
+  useEffect(() => {
+    const id = setInterval(() => setTick((t) => t + 1), 60_000) // keep "Idle 5m" ages fresh
+    return () => clearInterval(id)
+  }, [])
 
   const nodes = useMemo(() => {
     const now = Date.now()
@@ -78,7 +85,7 @@ function Dashboard() {
       position: { x: (i % COLS) * COL_W, y: Math.floor(i / COLS) * ROW_H },
       data: { card, now },
     }))
-  }, [cards])
+  }, [cards, tick])
 
   const pick = (id) => {
     setSelected(id)
@@ -92,7 +99,7 @@ function Dashboard() {
     <div className="shell">
       <Sidebar cards={cards} view={view} setView={setView} selected={selected} onPick={pick} />
       <main>
-        <Header cards={cards} />
+        <Header cards={cards} online={online} />
         {view === 'flow' ? (
           <div className="canvas">
             <ReactFlow nodes={nodes} nodeTypes={nodeTypes} nodesDraggable={false} nodesConnectable={false}

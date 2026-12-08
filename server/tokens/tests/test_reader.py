@@ -46,3 +46,17 @@ def test_missing_usage_fields_are_zero(tmp_path):
     p.write_text('{"type":"assistant","message":{"id":"x","usage":{"output_tokens":3}}}\n')
     r = read_usage(p)[0]
     assert (r["input"], r["output"], r["cache_read"], r["cache_creation"]) == (0, 3, 0, 0)
+
+
+def test_incremental_read_and_bad_usage_types(tmp_path):
+    import json
+    from server.tokens.reader import read_usage_from
+    p = tmp_path / "s.jsonl"
+    line = lambda mid, u: json.dumps({"type": "assistant", "sessionId": "s", "cwd": "c", "timestamp": "t",
+                                      "message": {"id": mid, "usage": u}}) + "\n"
+    p.write_text(line("a", {"input_tokens": 5}) + line("b", "oops")[:-10])  # second line half-written
+    rows, off = read_usage_from(p, 0)
+    assert [r["message_id"] for r in rows] == ["a"]
+    p.write_text(line("a", {"input_tokens": 5}) + line("b", {"input_tokens": "7", "output_tokens": 3}))
+    rows, off2 = read_usage_from(p, off)
+    assert [(r["message_id"], r["input"], r["output"]) for r in rows] == [("b", 0, 3)] and off2 == p.stat().st_size

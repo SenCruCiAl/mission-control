@@ -71,7 +71,8 @@ export function formatAge(iso, now = Date.now()) {
 }
 
 // Calls onCards with each new card list; returns a stop function.
-export function subscribe(onCards, { mock = MOCK, WS = globalThis.WebSocket, url } = {}) {
+// onStatus(true|false) reports whether the live feed is connected.
+export function subscribe(onCards, { mock = MOCK, WS = globalThis.WebSocket, url, onStatus = () => {} } = {}) {
   if (mock) {
     onCards(MOCK_CARDS)
     return () => {}
@@ -83,6 +84,7 @@ export function subscribe(onCards, { mock = MOCK, WS = globalThis.WebSocket, url
   let stopped = false
   const connect = () => {
     ws = new WS(url)
+    ws.onopen = () => onStatus(true)
     ws.onmessage = (e) => {
       try {
         cards = applyMessage(cards, JSON.parse(e.data))
@@ -92,6 +94,7 @@ export function subscribe(onCards, { mock = MOCK, WS = globalThis.WebSocket, url
       }
     }
     ws.onclose = () => {
+      onStatus(false)
       if (!stopped) timer = setTimeout(connect, 2000)
     }
   }

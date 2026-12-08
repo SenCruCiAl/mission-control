@@ -97,3 +97,5 @@ footer { padding: 14px 32px; font-size: 13px; color: var(--muted); }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+
+.pills .offline { color: #f0a35b; border-color: #f0a35b; }

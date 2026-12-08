@@ -36,8 +36,11 @@ def main(argv=None):
     reg = Path(a.registry)
     projects = json.loads(reg.read_text(encoding="utf-8")) if reg.exists() else []
     entry = {"id": proj.name, "path": str(proj), "group": a.group}
-    # same id or same folder = same project; replace it in place
-    i = next((i for i, p in enumerate(projects) if p.get("id") == entry["id"] or norm(p.get("path", "")) == norm(proj)), None)
+    clash = next((p for p in projects if p.get("id") == entry["id"] and norm(p.get("path", "")) != norm(proj)), None)
+    if clash:  # two folders with the same name: never silently replace the other project
+        sys.exit(f"error: id '{entry['id']}' is already used by {clash['path']}; rename one of the folders")
+    # same folder = same project; update it in place
+    i = next((i for i, p in enumerate(projects) if norm(p.get("path", "")) == norm(proj)), None)
     if i is None:
         projects.append(entry)
     elif projects[i] != entry:

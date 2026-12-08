@@ -21,7 +21,7 @@ CREATE INDEX IF NOT EXISTS usage_project_ts ON token_usage(project_id, ts);
 
 
 def iso(dt: datetime) -> str:
-    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return dt.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")  # ms: orders same-second sessions
 
 
 def now_iso() -> str:
@@ -29,16 +29,18 @@ def now_iso() -> str:
 
 
 def connect(path: str, projects: list[dict]) -> sqlite3.Connection:
-    conn = sqlite3.connect(path)
+    conn = sqlite3.connect(path, timeout=0.2)  # fail fast if another program locks the DB; never stall the loop
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(SCHEMA)
-    conn.execute("DELETE FROM events WHERE ts < ?", (iso(datetime.now(timezone.utc) - timedelta(days=7)),))
-    for p in projects:
-        conn.execute(
-            "INSERT INTO projects (id, path, grp) VALUES (?,?,?) "
-            "ON CONFLICT(id) DO UPDATE SET path=excluded.path, grp=excluded.grp",
-            (p["id"], p["path"], p["group"]),
-        )
+    prune(conn)
+    conn.execute("DELETE FROM projects")  # projects.json is the truth; rebuilding avoids id/path UNIQUE clashes
+    conn.executemany("INSERT OR REPLACE INTO projects (id, path, grp) VALUES (?,?,?)",
+                     [(p["id"], p["path"], p["group"]) for p in projects])
     conn.commit()
     return conn
+
+
+def prune(conn: sqlite3.Connection) -> None:
+    conn.execute("DELETE FROM events WHERE ts < ?", (iso(datetime.now(timezone.utc) - timedelta(days=7)),))
+    conn.commit()

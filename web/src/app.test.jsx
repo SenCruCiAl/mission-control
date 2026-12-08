@@ -98,3 +98,16 @@ describe('ws message handling', () => {
     vi.useRealTimers()
   })
 })
+
+it('reports connection status and shows the disconnected pill', () => {
+  const sockets = []
+  class FakeWS { constructor() { sockets.push(this) } close() {} }
+  const status = []
+  const stop = subscribe(() => {}, { mock: false, WS: FakeWS, url: 'ws://x', onStatus: (s) => status.push(s) })
+  sockets[0].onopen()
+  sockets[0].onclose()
+  stop()
+  expect(status).toEqual([true, false])
+  render(<Header cards={[]} online={false} />)
+  expect(screen.getByRole('status').textContent).toMatch(/Disconnected/)
+})
