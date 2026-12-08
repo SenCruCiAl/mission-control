@@ -1,7 +1,6 @@
 // The only module that owns data: mock cards (docs/api.md §7 examples) or the live /ws feed.
 
-export const MOCK =
-  import.meta.env.VITE_MOCK === '1' || (import.meta.env.DEV && import.meta.env.VITE_MOCK !== '0')
+export const MOCK = import.meta.env.VITE_MOCK === '1'
 
 export const MOCK_CARDS = [
   {

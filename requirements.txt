@@ -1,5 +1,6 @@
 fastapi
 uvicorn
+websockets  # uvicorn needs it for /ws
 watchdog
 # tests only
 pytest
