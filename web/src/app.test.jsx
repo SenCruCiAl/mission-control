@@ -63,6 +63,25 @@ describe('Card', () => {
     vi.unstubAllGlobals()
   })
 
+  it('opened: yellow Opened badge; chat list opens the chosen chat', async () => {
+    const fetchMock = vi.fn(async (url) => ({ ok: true, json: async () => (url.endsWith('/chats')
+      ? [{ session_id: 's-1', title: 'Secondary research', last_active: '2026-12-08T09:15:00Z', live: false }]
+      : { ok: true }) }))
+    vi.stubGlobal('fetch', fetchMock)
+    const { container } = render(<Card card={{ ...idle, status: 'opened' }} now={NOW} />)
+    expect(screen.getByText('Opened')).toBeTruthy()
+    expect(container.querySelector('.badge.opened')).toBeTruthy()
+    const details = container.querySelector('details.chats')
+    details.open = true
+    fireEvent(details, new Event('toggle'))
+    expect(await screen.findByText('Secondary research')).toBeTruthy()
+    expect(screen.getByText('1h')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Open chat Secondary research' }))
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenLastCalledWith('/api/projects/expense-tracker/open',
+      expect.objectContaining({ body: JSON.stringify({ session_id: 's-1' }) })))
+    vi.unstubAllGlobals()
+  })
+
   it('no session yet: one-click Start session opens a fresh chat', async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) })
     vi.stubGlobal('fetch', fetchMock)

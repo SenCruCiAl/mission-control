@@ -1,4 +1,5 @@
 import json
+import os
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -335,6 +336,37 @@ def test_open_session_launches_latest_session(client, env, monkeypatch):
     assert client.post("/api/projects/nope/open", json={}).status_code == 404
 
 
+def test_chats_list_and_open_a_chosen_chat(client, env, monkeypatch):
+    d = appmod.extra.transcript_dir(env["claude"], str(env["alpha"]))
+    d.mkdir()
+    a, b, c = ("11111111-1111-1111-1111-11111111111" + x for x in "abc")
+    user = lambda t: json.dumps({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": t}]}})
+    (d / f"{a}.jsonl").write_text(user("[Image: x]") + "\n" + user("Build the CAD model\nmore") + "\n")  # terminal chat
+    helper = json.dumps({"type": "user", "entrypoint": "claude-desktop", "message": {"content": "Summarise this log"}})
+    (d / "11111111-1111-1111-1111-11111111111d.jsonl").write_text(helper + "\n")  # untitled desktop run: hidden
+    (d / f"{b}.jsonl").write_text(user("hi") + "\n" + json.dumps({"type": "custom-title", "customTitle": "Old"}) + "\n"
+                                  + json.dumps({"type": "custom-title", "customTitle": "Secondary research"}) + "\n")
+    (d / f"{c}.jsonl").write_text(json.dumps({"type": "attachment"}) + "\n")  # no prompt, no title: hidden
+    os.utime(d / f"{a}.jsonl", (1, 1))
+    chats = client.get("/api/projects/alpha/chats").json()
+    assert [(x["session_id"], x["title"], x["live"]) for x in chats] == [(b, "Secondary research", False),
+                                                                        (a, "Build the CAD model", False)]
+    assert client.get("/api/projects/nope/chats").status_code == 404
+    calls = []
+    monkeypatch.setattr(appmod.extra, "open_session", lambda path, sid: calls.append((path, sid)))
+    assert client.post("/api/projects/alpha/open", json={"session_id": a}).json() == {"ok": True}
+    assert calls == [(str(env["alpha"]), a)]
+    for bad in ["not-a-uuid", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", 5]:  # unknown or not this project's chat
+        assert client.post("/api/projects/alpha/open", json={"session_id": bad}).status_code == 404
+    assert client.post("/api/projects/beta/open", json={"session_id": a}).status_code == 404
+
+
+def test_launch_env_drops_host_claude_variables():
+    from server.extra import clean_env
+    env = clean_env({"PATH": "p", "CLAUDE_CODE_CHILD_SESSION": "1", "ANTHROPIC_BASE_URL": "x", "CLAUDECODE": "1"})
+    assert env == {"PATH": "p", "CLAUDE_CODE_FORCE_SESSION_PERSISTENCE": "1"}
+
+
 def test_open_session_validates_inputs(tmp_path):
     from server.extra import open_session
     for path, sid in [(str(tmp_path), "not-a-uuid"), (str(tmp_path), "x; calc"), (str(tmp_path / "missing"),
@@ -396,10 +428,34 @@ def test_grace_period_and_missing_sessions_dir(client, env):
     _age_sessions(client, 120)
     assert client.portal.call(appmod.tick, last) == []                # no sessions dir: only the 30-minute rule
     (env["tmp"] / "sessions").mkdir()
-    _age_sessions(client, 30)
-    assert client.portal.call(appmod.tick, last) == []                # inside the 90 s grace period
+    _age_sessions(client, 5)
+    assert client.portal.call(appmod.tick, last) == []                # inside the 10 s grace period
     _age_sessions(client, 120)
     assert client.portal.call(appmod.tick, last) == ["alpha"]
+
+
+def test_open_terminal_without_a_task_is_opened(client, env):
+    import subprocess, sys
+    sessions = env["tmp"] / "sessions"
+    sessions.mkdir()
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        (sessions / f"{proc.pid}.json").write_text(json.dumps({"pid": proc.pid, "sessionId": "s1"}))
+        appmod.state.pop("live_cache", None)  # skip the 2 s cache
+        hook(client, env, "SessionStart", sid="s1")
+        assert client.get("/api/projects/alpha").json()["status"] == "opened"
+        hook(client, env, "UserPromptSubmit", sid="s1")
+        assert client.get("/api/projects/alpha").json()["status"] == "running"
+        hook(client, env, "Stop", sid="s1")
+        card = client.get("/api/projects/alpha").json()
+        assert (card["status"], card["now"]) == ("opened", None)
+    finally:
+        proc.kill()
+        proc.wait()
+    _age_sessions(client, 20)
+    last = {"alpha": "opened", "beta": "idle"}
+    assert client.portal.call(appmod.tick, last) == ["alpha"]        # terminal closed: idle
+    assert client.get("/api/projects/alpha").json()["status"] == "idle"
 
 
 def test_pid_alive_never_kills():

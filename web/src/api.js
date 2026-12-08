@@ -131,7 +131,13 @@ async function request(path, body) {
 
 const mockDay = (i) => new Date(Date.now() - i * 86400000).toISOString().slice(0, 10)
 
-export const openSession = (id) => (MOCK ? Promise.resolve({ ok: true }) : request(`/api/projects/${encodeURIComponent(id)}/open`, {}))
+export const openSession = (id, sessionId) => (MOCK ? Promise.resolve({ ok: true })
+  : request(`/api/projects/${encodeURIComponent(id)}/open`, sessionId ? { session_id: sessionId } : {}))
+export const getChats = (id) => (MOCK ? Promise.resolve(MOCK_CHATS) : request(`/api/projects/${encodeURIComponent(id)}/chats`))
+export const MOCK_CHATS = [
+  { session_id: 'a91f3c2e-0000', title: 'Wake-word listener', last_active: '2026-12-08T10:14:03Z', live: true },
+  { session_id: 'b2220000-0000', title: 'Pick a speech-to-text model', last_active: '2026-12-07T15:02:00Z', live: false },
+]
 export const addProject = (path, group, setup) => request('/api/projects', { path, group, setup })
 
 export const getTokens = (days = 14) => MOCK

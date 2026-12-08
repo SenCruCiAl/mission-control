@@ -14,10 +14,11 @@ Running Claude Code in several projects at once? Mission Control shows all of th
 
 | | |
 |---|---|
-| **Live status** | Each project shows **RUNNING**, **NEEDS YOU** (with the exact permission request it's waiting on) or **IDLE**, updated instantly over a WebSocket. |
+| **Live status** | Each project shows **RUNNING**, **NEEDS YOU** (with the exact permission request it's waiting on), **OPENED** (a terminal has the chat open, nothing in progress) or **IDLE** (no terminal open), updated instantly over a WebSocket. |
 | **Task and now** | The prompt Claude is working on, and the action the main agent is taking right now (`Bash · npm test`, `Edit · src/app.py`). |
 | **Subagents** | A tree of every subagent started this turn: its type, its job, what it is doing right now, running or done, and its own token count. |
 | **Tokens & context** | Tokens used today per project and a context-window bar, read straight from Claude Code's own transcripts. |
+| **Every chat** | Expand **Chats** on a card to see each conversation in that project by name, and open the exact one you want. |
 | **One-click sessions** | **Open / Resume session** opens a terminal window already running `claude --resume <session-id>`; a project with no session yet gets **Start session**, which opens a fresh `claude` there. |
 | **Add projects from the UI** | Lists every folder you have ever run Claude Code in, including brand-new sessions; add one in a click. |
 | **Token usage view** | 14-day chart plus today / 7-day / 14-day totals per project. |
@@ -120,7 +121,8 @@ Open **http://127.0.0.1:4820**
 3. Glance at the dashboard:
    - **RUNNING**: Claude is working.
    - **NEEDS YOU**: Claude is waiting for a permission or an answer; the card shows exactly what it's waiting on.
-   - **IDLE**: the turn finished, the terminal was closed (detected within about 2 minutes), or nothing has happened for 30 minutes.
+   - **OPENED** (yellow): a terminal has the chat open but Claude isn't doing anything right now.
+   - **IDLE**: no terminal has the chat open (a closed terminal shows idle within about 5 seconds).
 4. Click **Open session** (or **Resume** / **Start session**): a terminal window opens in that project, already inside the Claude Code conversation, or a new one if there was none.
 5. New project? Open **+ Add project**, pick Personal or Professional, click **Add**. It appears immediately.
 
@@ -167,7 +169,8 @@ cd web; npm test
 |---|---|
 | Page is empty | Is the server running? Did you register projects **before** starting it? (Restart after `add-project.py`.) |
 | "Disconnected" pill | The server stopped. Start it again; the page reconnects by itself. |
-| A card says RUNNING but nothing is running | A terminal closed mid-turn sends no Stop event. Mission Control checks every 30 s whether the Claude process is still alive and marks it IDLE within about 2 minutes. |
+| A card says RUNNING but nothing is running | Another window may have the same chat open (for example the Claude desktop app). Closing a terminal shows IDLE within about 5 seconds, because Mission Control checks every 5 s which chats have a live Claude process. |
+| An opened terminal asks you to `/login` | The server was started from inside another Claude Code session. Mission Control strips that session's variables before launching `claude`; update and restart the server. |
 | A project never turns RUNNING | Check the hook block is in `~/.claude/settings.json` and that Claude was started inside the registered folder. |
 | Tokens look low | "Tokens today" leaves out cache reads, which are shown separately as `cache_read_today` in the API. |
 

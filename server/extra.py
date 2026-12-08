@@ -1,5 +1,6 @@
 """Discovery of Claude Code projects, token history, event log and session launching (contract sections 7-8)."""
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -148,8 +149,89 @@ def open_session(path: str, session_id: str | None) -> None:
     if sys.platform != "win32":
         raise RuntimeError("opening a terminal is only implemented for Windows")
     cmd = [shutil.which("claude") or "claude"] + (["--resume", session_id] if session_id else [])
+    env = clean_env()
     wt = shutil.which("wt")
     if wt:
-        subprocess.Popen([wt, "-w", "new", "-d", path, *cmd])
+        subprocess.Popen([wt, "-w", "new", "-d", path, *cmd], env=env)
     else:
-        subprocess.Popen(["cmd", "/c", "start", "", "/D", path, "cmd", "/k", *cmd])
+        subprocess.Popen(["cmd", "/c", "start", "", "/D", path, "cmd", "/k", *cmd], env=env)
+
+
+def clean_env(base: dict | None = None) -> dict:
+    """Environment for a launched `claude`: drop every CLAUDE*/ANTHROPIC_* variable so a server started from
+    inside another Claude Code session (desktop app, IDE) can't leak its host-auth, proxy or child-session
+    markers. Those made the new terminal ask for /login and turned transcript saving off."""
+    env = {k: v for k, v in (os.environ if base is None else base).items()
+           if not k.upper().startswith(("CLAUDE", "ANTHROPIC_"))}
+    env["CLAUDE_CODE_FORCE_SESSION_PERSISTENCE"] = "1"  # always save the transcript
+    return env
+
+
+def transcript_dir(claude_dir: Path, project_path: str) -> Path:
+    """Claude Code's folder for a project: every non-alphanumeric character of the path becomes '-'."""
+    return claude_dir / re.sub(r"[^A-Za-z0-9]", "-", project_path.rstrip("/" + chr(92)))
+
+
+_chat_cache: dict[str, tuple] = {}
+
+
+def _chat_info(f: Path) -> tuple[str | None, str | None]:
+    """(latest custom title, first real prompt) of one transcript, cached by mtime and size."""
+    st = f.stat()
+    key = (st.st_mtime_ns, st.st_size)
+    hit = _chat_cache.get(str(f))
+    if hit and hit[0] == key:
+        return hit[1]
+    title = prompt = None
+    desktop = False
+    with open(f, encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            if not desktop and '"claude-desktop"' in line:
+                desktop = True
+            if '"custom-title"' in line:
+                try:
+                    title = json.loads(line).get("customTitle") or title
+                except ValueError:
+                    pass
+            elif prompt is None and '"user"' in line:  # cheap pre-filter; the json check below decides
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(d, dict) or d.get("type") != "user" or d.get("isMeta") or d.get("isSidechain"):
+                    continue
+                c = (d.get("message") or {}).get("content")
+                texts = [c] if isinstance(c, str) else [b.get("text") for b in c or [] if isinstance(b, dict)]
+                for t in texts:
+                    if isinstance(t, str) and t.strip() and t.lstrip()[0] not in "<[":
+                        prompt = t.strip().splitlines()[0][:120]
+                        break
+    # desktop-app chats always get a title, so an untitled desktop transcript is a background helper run
+    # (e.g. the app's summariser); terminal chats are never titled and are named by their first prompt
+    result = (title, None if desktop else prompt)
+    _chat_cache[str(f)] = (key, result)
+    return result
+
+
+def chats(claude_dir: Path, project_path: str, live: set[str] | None, limit: int = 15) -> list[dict]:
+    """The project's chats, newest first: id, title (the app's chat name, else the first prompt), last
+    activity and whether a Claude process has it open. Chats with neither a title nor a prompt are skipped."""
+    d = transcript_dir(claude_dir, project_path)
+    files = sorted(d.glob("*.jsonl"), key=lambda f: -f.stat().st_mtime) if d.is_dir() else []
+    out = []
+    for f in files:
+        if not UUID.fullmatch(f.stem):
+            continue
+        try:
+            title, prompt = _chat_info(f)
+        except OSError:
+            continue
+        if not (title or prompt):
+            continue
+        out.append({"session_id": f.stem, "title": title or prompt,
+                    "last_active": datetime.fromtimestamp(f.stat().st_mtime, timezone.utc)
+                    .isoformat(timespec="seconds").replace("+00:00", "Z"),
+                    "live": bool(live and f.stem in live)})
+        if len(out) >= limit:
+            break
+    return out

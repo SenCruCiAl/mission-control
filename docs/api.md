@@ -48,18 +48,20 @@ The server must tolerate missing or unknown fields, because the payload format c
 
 ## 3. Status rules (per session, then per project)
 
-| Last event of the session | Status |
-|---|---|
-| Notification | `needs_you` (`waiting_on` = its `message`) |
-| UserPromptSubmit, PreToolUse, PostToolUse, SubagentStart, SubagentStop | `running` |
-| SessionStart, Stop, SessionEnd, or no event for 30 min | `idle` |
-| `running`/`needs_you`, quiet for 90 s, and no live Claude process claims the session | `idle` (checked every 30 s, so a closed terminal shows idle within ~2 min) |
+Each session's status combines its hook events with whether a Claude process has the chat open:
 
-Liveness comes from `~/.claude/sessions/<pid>.json` (`pid`, `sessionId`; the `.key` files beside them are never read). If that folder doesn't exist, only the 30-minute rule applies. A new hook event makes the session running again.
+| Claude process for the chat | Last hook event | Status |
+|---|---|---|
+| none (and no event in the last 10 s) | any | `idle` |
+| open | Notification | `needs_you` (`waiting_on` = its `message`) |
+| open | UserPromptSubmit, PreToolUse, PostToolUse, SubagentStart, SubagentStop (within 30 min) | `running` |
+| open | SessionStart, Stop, SessionEnd, or a turn quiet for 30 min (an Esc interrupt sends no Stop) | `opened` |
 
-Project status is the most urgent of its sessions: `needs_you` > `running` > `idle`.
+Liveness comes from `~/.claude/sessions/<pid>.json` (`pid`, `sessionId`; the `.key` files beside them are never read), re-read at most every 2 s and on a 5 s tick that pushes changed cards. So a closed terminal shows `idle` within about 5 s. If that folder doesn't exist, the hook event alone decides (`opened` never appears) and 30 quiet minutes mean `idle`.
+
+Project status is the most urgent of its sessions: `needs_you` > `running` > `opened` > `idle`.
 - **editing**: distinct `tool_input.file_path` values from Edit, Write, MultiEdit and NotebookEdit PreToolUse events since the session's last UserPromptSubmit. Shown only while the session isn't idle. Paths are made relative to the project.
-- **task**: the prompt text of the session's last UserPromptSubmit (shortened). Shown as "Last task" when idle.
+- **task**: the prompt text of the session's last UserPromptSubmit (shortened). Shown as "Last task" when idle or opened.
 - **now**: `{"text", "at"}` for the main agent's latest PreToolUse in this turn (events without `agent_id`), summarised as `Tool · detail` (`Bash · npm test`, `Edit · src/a.py`). `null` when the session is idle.
 - **subagents**: every subagent started in the current turn (since the last UserPromptSubmit): `{agent_id, agent_type, job, state, doing, tokens}`. `job` is the `description` of the parent's Agent/Task call, matched by `subagent_type`. `state` is `running` until its SubagentStop (or the parent's Stop/SessionEnd), then `done`. `doing` is the summary of the subagent's latest PreToolUse (events carrying its `agent_id`). `tokens` is read from `<session>/subagents/agent-<agent_id>.jsonl`. A new prompt starts a clean list.
 
@@ -200,6 +202,12 @@ Running = count(`running`), Waiting on you = count(`needs_you`), Tokens today = 
 
 State-changing POSTs require `Content-Type: application/json` (else 415) and, when the browser sends an `Origin`, one of the allowed origins (else 403).
 
+### `GET /api/projects/{id}/chats` → `200`
+The project's chats, newest first (at most 15), from the transcripts in its `~/.claude/projects/<encoded path>` folder (every non-alphanumeric character of the path becomes `-`). `title` is the desktop app's chat name (the last `custom-title` record), else the first real prompt. Untitled desktop-app transcripts are background helper runs and are hidden. `live` = a Claude process has it open. `404` unknown project.
+```json
+[{"session_id": "5f91a4ca-…", "title": "Secondary research", "last_active": "2026-12-08T10:21:31Z", "live": false}]
+```
+
 ### `GET /api/discover` → `200`
 Every folder Claude Code has run in, from the first `cwd` of the newest transcript in each `~/.claude/projects/*` folder, newest first. Folders that no longer exist and Claude scratch workspaces (any path segment starting with `scratch`) are hidden.
 ```json
@@ -210,7 +218,7 @@ Every folder Claude Code has run in, from the first `cwd` of the newest transcri
 Body `{"path": "...", "group": "personal|professional", "setup": true}`. Same logic as `kit/add-project.py` (one shared function); with `setup: false` nothing is written inside the project folder. The project goes live without a restart: it is watched, its transcripts are re-read, and every client gets a new `snapshot`. `400` with `detail` on a bad path, bad group or id clash.
 
 ### `POST /api/projects/{id}/open` → `200 {"ok": true}`
-Opens a new Windows Terminal window (or `cmd` if `wt` is missing) in the project folder running `claude --resume <latest session id>`, or a fresh `claude` when the project has no session yet. Fixed argument list, no shell; the session id must be a UUID. `404` unknown project, `400` if the launch fails. The UI falls back to copying `resume_command`.
+Opens a new Windows Terminal window (or `cmd` if `wt` is missing) in the project folder running `claude --resume <latest session id>`, or a fresh `claude` when the project has no session yet. Body `{"session_id": "<uuid>"}` opens that chat instead; it must be one of the project's transcripts (else `404`). The terminal gets a clean environment: every `CLAUDE*` / `ANTHROPIC_*` variable is removed (a server started from inside another Claude Code session would otherwise pass on host-auth and child-session markers, which force a login and turn transcript saving off) and `CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1` is set. Fixed argument list, no shell; the session id must be a UUID. `404` unknown project, `400` if the launch fails. The UI falls back to copying `resume_command`.
 
 ### `GET /api/tokens?days=14` → `200`
 `[{"date": "2026-12-08", "project_id": "knee-exo", "tokens": 1400000, "cache_read": 18500000}]`, one row per local day and project, oldest first. `days` is clamped to 1–90.

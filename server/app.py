@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import re
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -26,10 +27,11 @@ _spec.loader.exec_module(kit)
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 RUNNING = {"UserPromptSubmit", "PreToolUse", "PostToolUse", "SubagentStart", "SubagentStop"}
 IDLE = {"SessionStart", "Stop", "SessionEnd"}
-RANK = {"idle": 0, "running": 1, "needs_you": 2}
+RANK = {"idle": 0, "opened": 1, "running": 2, "needs_you": 3}
 IDLE_AFTER = timedelta(minutes=30)
-TICK_SECONDS = 30
-DEAD_GRACE_SECONDS = 90  # tick + grace: a closed terminal shows IDLE within ~2 minutes
+TICK_SECONDS = 5
+DEAD_GRACE_SECONDS = 10  # a session this fresh may not have written its ~/.claude/sessions file yet
+LIVE_TTL_SECONDS = 2
 BACKFILL_DAYS = 30
 # browsers send Origin; a page on any other site must not read the dashboard (non-browser clients send none)
 ALLOWED_ORIGINS = {f"http://{h}:{port}" for h in ("127.0.0.1", "localhost") for port in (4820, 5173)}
@@ -56,15 +58,34 @@ def _rel(file_path: str, project_path: str) -> str:
     return f[len(p) + 1:] if f.lower().startswith(p.lower() + "/") else f
 
 
-def _session_status(s, now) -> str:
-    return "idle" if datetime.fromisoformat(s["last_event_at"]) < now - IDLE_AFTER else s["status"]
+def _live() -> set[str] | None:
+    """Session ids with a running Claude process (None = can't tell), re-read at most every 2 s."""
+    at, ids = state.get("live_cache", (0.0, None))
+    if time.monotonic() - at > LIVE_TTL_SECONDS:
+        ids = extra.live_session_ids(state["sessions_dir"])
+        state["live_cache"] = (time.monotonic(), ids)
+    return ids
+
+
+def _session_status(s, now, live) -> str:
+    """idle: no Claude process has this chat open. opened: open, nothing in progress. running / needs_you:
+    open and mid-turn. Without process info, fall back to hook events plus the 30-minute rule."""
+    stale = datetime.fromisoformat(s["last_event_at"]) < now - IDLE_AFTER  # e.g. an Esc interrupt sends no Stop
+    if live is None:
+        return "idle" if stale else s["status"]
+    fresh = datetime.fromisoformat(s["last_event_at"]) > now - timedelta(seconds=DEAD_GRACE_SECONDS)
+    if s["session_id"] not in live and not fresh:
+        return "idle"
+    if s["status"] in ("running", "needs_you") and not stale:
+        return s["status"]
+    return "opened" if s["session_id"] in live else s["status"]
 
 
 def _sessions(pid: str):
-    now = datetime.now(timezone.utc)
+    now, live = datetime.now(timezone.utc), _live()
     rows = state["conn"].execute(  # older sessions are idle anyway; the cap keeps cards cheap
         "SELECT * FROM sessions WHERE project_id=? ORDER BY last_event_at DESC, rowid DESC LIMIT 20", (pid,)).fetchall()
-    return [(s, _session_status(s, now)) for s in rows]
+    return [(s, _session_status(s, now, live)) for s in rows]
 
 
 def project_status(pid: str) -> str:
@@ -190,8 +211,9 @@ def card(p: dict) -> dict:
     for s in active:
         editing += [f for f in _editing(s["session_id"], p["path"]) if f not in editing]
     latest = sessions[0][0] if sessions else None
-    focus = active[0] if active else latest  # the session whose turn the card describes
-    turn = _turn(focus["session_id"], bool(active)) if focus else {"task": None, "now": None, "subagents": []}
+    busy = [s for s, st in sessions if st in ("running", "needs_you")]
+    focus = (busy or active or [latest])[0]  # the session whose turn the card describes
+    turn = _turn(focus["session_id"], bool(busy)) if focus else {"task": None, "now": None, "subagents": []}
     sid = latest["session_id"] if latest else _last_transcript_session(p["id"])
     tokens, cache = _tokens_today(p["id"])
     return {
@@ -328,6 +350,7 @@ async def tick(last: dict) -> list[str]:
     """Re-apply the idle rules (closed process, 30 minutes of silence); push cards whose status changed."""
     changed = []
     db.prune(state["conn"])
+    state.pop("live_cache", None)  # the tick always sees the current processes
     reap_closed_sessions()
     for p in state["projects"]:
         st = project_status(p["id"])
@@ -350,6 +373,7 @@ async def _ticker() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    state.pop("live_cache", None)
     projects_file = Path(os.environ.get("MC_PROJECTS", ROOT / "projects.json"))
     raw = json.loads(projects_file.read_text(encoding="utf-8")) if projects_file.exists() else []
     projects = [p for p in raw if _valid(p)]
@@ -478,12 +502,31 @@ async def open_project(pid: str, request: Request):
     _guard(request)
     if pid not in state["by_id"]:
         raise HTTPException(404, "unknown project")
-    sid = card(state["by_id"][pid])["session_id"]  # hook session, else latest transcript, else None = new chat
+    path = state["by_id"][pid]["path"]
     try:
-        extra.open_session(state["by_id"][pid]["path"], sid)
+        body = await request.json()
+    except ValueError:
+        body = None
+    sid = body.get("session_id") if isinstance(body, dict) else None
+    if sid is not None:  # a chat picked from the list: must be one of this project's transcripts
+        if not isinstance(sid, str) or not extra.UUID.fullmatch(sid) \
+                or not (extra.transcript_dir(state["claude_dir"], path) / f"{sid}.jsonl").is_file():
+            raise HTTPException(404, "unknown chat")
+    else:
+        sid = card(state["by_id"][pid])["session_id"]  # hook session, else latest transcript, else None = new chat
+    try:
+        extra.open_session(path, sid)
     except (ValueError, RuntimeError, OSError) as e:
         raise HTTPException(400, str(e))
     return {"ok": True}
+
+
+@app.get("/api/projects/{pid}/chats")
+async def project_chats(pid: str):
+    if pid not in state["by_id"]:
+        raise HTTPException(404, "unknown project")
+    live = extra.live_session_ids(state["sessions_dir"])
+    return await asyncio.to_thread(extra.chats, state["claude_dir"], state["by_id"][pid]["path"], live)
 
 
 @app.get("/api/discover")

@@ -3,7 +3,7 @@ import Card from './Card.jsx'
 import { AddProject, EventLog, TokenView } from './Views.jsx'
 import { formatTokens, subscribe, totals } from './api.js'
 
-const STATUS_TEXT = { running: 'running', needs_you: 'needs you', idle: 'idle' }
+const STATUS_TEXT = { running: 'running', needs_you: 'needs you', opened: 'opened', idle: 'idle' }
 
 export function Header({ cards, online = true }) {
   const t = totals(cards)

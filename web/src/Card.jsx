@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { formatAge, formatTokens, openSession } from './api.js'
+import { formatAge, formatTokens, getChats, openSession } from './api.js'
 
-const LABEL = { running: 'Running', needs_you: 'Needs you', idle: 'Idle' }
+const LABEL = { running: 'Running', needs_you: 'Needs you', opened: 'Opened', idle: 'Idle' }
 
 function sessionLine(c, now) {
   const group = c.group === 'professional' ? 'Professional' : 'Personal'
@@ -17,10 +17,10 @@ export default function Card({ card: c, now }) {
   const button = !c.session_id ? 'Start session' : idle ? 'Resume session' : 'Open session'
 
   // Opens a terminal window already inside the Claude Code conversation (or a fresh one).
-  const open = async () => {
+  const open = async (sessionId) => {
     setNote('Opening…')
     try {
-      await openSession(c.id)
+      await openSession(c.id, sessionId)
       setNote('Opened in a new terminal window')
     } catch (e) {
       try {
@@ -30,6 +30,11 @@ export default function Card({ card: c, now }) {
         setNote(`Could not open a terminal. Run: ${c.resume_command}`)
       }
     }
+  }
+
+  const [chats, setChats] = useState(null)
+  const loadChats = (e) => {
+    if (e.currentTarget.open) getChats(c.id).then(setChats, () => setChats([]))
   }
 
   const subs = c.subagents ?? []
@@ -44,7 +49,7 @@ export default function Card({ card: c, now }) {
       <p className="meta">{sessionLine(c, now)}</p>
 
       <section className="sec">
-        <h3>{idle ? 'Last task' : 'Task'}</h3>
+        <h3>{idle || c.status === 'opened' ? 'Last task' : 'Task'}</h3>
         <p className="task">{c.task || <span className="muted">No task yet</span>}</p>
         {c.status === 'needs_you' && c.waiting_on
           ? <p className="now warn"><span className="lbl">Waiting on you</span>{c.waiting_on}</p>
@@ -86,7 +91,25 @@ export default function Card({ card: c, now }) {
         )}
       </section>
 
-      <button type="button" className={`open ${idle ? 'ghost' : ''}`} onClick={open}>{button}</button>
+      <details className="chats" onToggle={loadChats}>
+        <summary>Chats</summary>
+        {chats === null ? <p className="muted small">Loading…</p> : chats.length === 0
+          ? <p className="muted small">No saved chats yet</p> : (
+            <ul>
+              {chats.map((ch) => (
+                <li key={ch.session_id}>
+                  <span className={`dot ${ch.live ? 'opened' : ''}`} aria-hidden="true" />
+                  <span className="chat-title" title={ch.title}>{ch.title}</span>
+                  <span className="muted small">{ch.live ? 'open' : formatAge(ch.last_active, now)}</span>
+                  <button type="button" className="chat-open" onClick={() => open(ch.session_id)}
+                    aria-label={`Open chat ${ch.title}`}>Open</button>
+                </li>
+              ))}
+            </ul>
+          )}
+      </details>
+
+      <button type="button" className={`open ${idle ? 'ghost' : ''}`} onClick={() => open()}>{button}</button>
       <p className="copied" role="status">{note}</p>
     </article>
   )
