@@ -54,9 +54,10 @@ def main(argv=None):
     ap.add_argument("path")
     ap.add_argument("--group", required=True, choices=["personal", "professional"])
     ap.add_argument("--registry", default=str(KIT.parent / "projects.json"))
+    ap.add_argument("--no-setup", action="store_true", help="only register; don't write STATUS.md or CLAUDE.md")
     a = ap.parse_args(argv)
     try:
-        add_project(a.path, a.group, a.registry)
+        add_project(a.path, a.group, a.registry, setup=not a.no_setup)
     except ValueError as e:
         sys.exit(str(e))
 

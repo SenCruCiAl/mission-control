@@ -529,7 +529,7 @@ async def add_project(request: Request):
         raise HTTPException(400, "path required")
     try:
         entry = await asyncio.to_thread(kit.add_project, body["path"], body.get("group"), state["projects_file"],
-                                        bool(body.get("setup", True)))
+                                        bool(body.get("setup", False)))  # never write into a project unless asked
     except ValueError as e:
         raise HTTPException(400, str(e))
     await _register(entry)

@@ -10,8 +10,8 @@ SCRIPT = KIT / "add-project.py"
 RULE = (KIT / "CLAUDE-rule.md").read_text(encoding="utf-8").strip()
 
 
-def run(proj, reg, group="personal"):
-    return subprocess.run([sys.executable, str(SCRIPT), str(proj), "--group", group, "--registry", str(reg)],
+def run(proj, reg, group="personal", *flags):
+    return subprocess.run([sys.executable, str(SCRIPT), str(proj), "--group", group, "--registry", str(reg), *flags],
                           capture_output=True, text=True)
 
 
@@ -32,6 +32,13 @@ def test_fresh_project(env):
     assert (proj / "STATUS.md").read_text(encoding="utf-8") == (KIT / "STATUS.template.md").read_text(encoding="utf-8")
     assert (proj / "CLAUDE.md").read_text(encoding="utf-8") == RULE + "\n"
     assert json.loads(reg.read_text()) == [{"id": "my-proj", "path": str(proj.resolve()), "group": "personal"}]
+
+
+def test_no_setup_only_registers(env):
+    proj, reg = env
+    assert run(proj, reg, "personal", "--no-setup").returncode == 0
+    assert list(proj.iterdir()) == []
+    assert json.loads(reg.read_text())[0]["id"] == "my-proj"
 
 
 def test_run_twice_no_change(env):

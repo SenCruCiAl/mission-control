@@ -359,6 +359,10 @@ def test_add_project_without_setup_writes_nothing_in_project(client, env):
     new.mkdir()
     assert client.post("/api/projects", json={"path": str(new), "group": "personal", "setup": False}).status_code == 200
     assert list(new.iterdir()) == []
+    other = env["tmp"] / "Projects" / "epsilon"
+    other.mkdir()
+    assert client.post("/api/projects", json={"path": str(other), "group": "personal"}).status_code == 200
+    assert list(other.iterdir()) == []  # setup defaults to false
 
 
 @pytest.mark.parametrize("body,code", [({"path": "C:/nope/missing", "group": "personal"}, 400),
