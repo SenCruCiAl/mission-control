@@ -44,7 +44,7 @@ function Sidebar({ cards, view, setView, selected, onPick }) {
       ))}
       <h2>Views</h2>
       <ul>
-        {[['flow', 'Flowchart'], ['tokens', 'Token usage'], ['events', 'Event log'], ['add', '+ Add project']].map(([id, name]) => (
+        {[['projects', 'Projects'], ['tokens', 'Token usage'], ['events', 'Event log'], ['add', '+ Add project']].map(([id, name]) => (
           <li key={id}>
             <button type="button" className={`view ${view === id ? 'on' : ''}`}
               aria-current={view === id ? 'page' : undefined} onClick={() => setView(id)}>{name}</button>
@@ -57,7 +57,7 @@ function Sidebar({ cards, view, setView, selected, onPick }) {
 
 export default function App() {
   const [cards, setCards] = useState([])
-  const [view, setView] = useState('flow')
+  const [view, setView] = useState('projects')
   const [selected, setSelected] = useState(null)
 
   const [online, setOnline] = useState(true)
@@ -70,7 +70,7 @@ export default function App() {
 
   const pick = (id) => {
     setSelected(id)
-    setView('flow')
+    setView('projects')
     // let the grid mount, then bring the card into view
     const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
     requestAnimationFrame(() => document.getElementById(`card-${id}`)?.scrollIntoView({ behavior, block: 'nearest' }))
@@ -81,7 +81,7 @@ export default function App() {
       <Sidebar cards={cards} view={view} setView={setView} selected={selected} onPick={pick} />
       <main>
         <Header cards={cards} online={online} />
-        {view === 'flow' ? (
+        {view === 'projects' ? (
           <div className="canvas">
             <div className="grid">
               {cards.map((card) => <Card key={card.id} card={card} now={Date.now()} />)}
