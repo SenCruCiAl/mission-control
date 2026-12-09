@@ -112,6 +112,13 @@ Open **http://127.0.0.1:4820**
 
 > On Windows, double-click **Mission Control.url** (in the repo root, and also in `multi claude/`) to open the dashboard once the server is running.
 
+#### Start it automatically at login (Windows, recommended)
+So the link never breaks, let Windows start the server hidden every time you log in. Run this once in PowerShell from the repo folder:
+```powershell
+$s = (New-Object -ComObject WScript.Shell).CreateShortcut("$([Environment]::GetFolderPath('Startup'))\Mission Control server.lnk"); $s.TargetPath = "$PWD\.venv\Scripts\pythonw.exe"; $s.Arguments = '-m uvicorn server.app:app --host 127.0.0.1 --port 4820 --no-use-colors'; $s.WorkingDirectory = "$PWD"; $s.Save()
+```
+`pythonw` runs it with no window, and `--no-use-colors` is required because uvicorn crashes trying to colour output that doesn't exist. To stop auto-start, delete `Mission Control server.lnk` from the Startup folder (`Win+R`, `shell:startup`).
+
 ---
 
 ## Daily use
@@ -170,6 +177,7 @@ cd web; npm test
 | Page is empty | Is the server running? Did you register projects **before** starting it? (Restart after `add-project.py`.) |
 | "Disconnected" pill | The server stopped. Start it again; the page reconnects by itself. |
 | A card says RUNNING but nothing is running | Another window may have the same chat open (for example the Claude desktop app). Closing a terminal shows IDLE within about 5 seconds, because Mission Control checks every 5 s which chats have a live Claude process. |
+| The dashboard link stopped working | The server isn't running. Start it (step 5) or set up auto-start at login. |
 | An opened terminal asks you to `/login` | The server was started from inside another Claude Code session. Mission Control strips that session's variables before launching `claude`; update and restart the server. |
 | A project never turns RUNNING | Check the hook block is in `~/.claude/settings.json` and that Claude was started inside the registered folder. |
 | Tokens look low | "Tokens today" leaves out cache reads, which are shown separately as `cache_read_today` in the API. |
