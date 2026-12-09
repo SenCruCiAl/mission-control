@@ -28,12 +28,35 @@ def _env_int(name: str) -> int:
     return int(v) if v.isdigit() else 0
 
 
-def _usage(m: dict) -> dict:
+FIELDS = (("input", "input_tokens"), ("output", "output_tokens"),
+          ("cache_read", "cache_read_input_tokens"), ("cache_creation", "cache_creation_input_tokens"))
+
+
+def _iterations(m: dict) -> tuple[dict, list[dict]]:
     u = m.get("usage")
     u = u if isinstance(u, dict) else {}
-    return {k: _int(u.get(src)) for k, src in (
-        ("input", "input_tokens"), ("output", "output_tokens"),
-        ("cache_read", "cache_read_input_tokens"), ("cache_creation", "cache_creation_input_tokens"))}
+    its = u.get("iterations")
+    return u, [it for it in its if isinstance(it, dict)] if isinstance(its, list) else []
+
+
+def _usage(m: dict) -> dict:
+    """Token counts of one response. Some responses log zeros at the top level and the real numbers only
+    per entry of usage.iterations; those are summed instead."""
+    u, its = _iterations(m)
+    out = {k: _int(u.get(src)) for k, src in FIELDS}
+    if not any(out.values()):
+        for it in its:
+            for k, src in FIELDS:
+                out[k] += _int(it.get(src))
+    return out
+
+
+def _in_window(m: dict) -> int:
+    """Tokens in the context window after this response: its input side, or the last iteration's when the
+    top level is all zeros (summing iterations would count the same context several times)."""
+    u, its = _iterations(m)
+    src = u if any(_int(u.get(f)) for _, f in FIELDS) or not its else its[-1]
+    return sum(_int(src.get(f)) for f in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
 
 
 def read_usage(jsonl_path: Path) -> list[dict]:
@@ -73,8 +96,7 @@ def context_used(jsonl_path: Path) -> dict | None:
         data = f.read()
     last, peak = None, 0  # shortcut: peak only sees the tail, enough to detect a 1M window in practice
     for d in _assistant_lines(data):
-        u = _usage(d["message"])
-        last = (u["input"] + u["cache_read"] + u["cache_creation"], d["message"].get("model") or "")
+        last = (_in_window(d["message"]), d["message"].get("model") or "")
         peak = max(peak, last[0])
     if last is None:
         return None

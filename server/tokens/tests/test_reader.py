@@ -39,6 +39,19 @@ def test_context_window_setting(tmp_path, monkeypatch):
     assert context_used(f)["window"] == 200_000
 
 
+def test_zero_top_level_usage_falls_back_to_iterations(tmp_path):
+    import json
+    zeros = {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
+    its = [{"input_tokens": 2, "output_tokens": 100, "cache_read_input_tokens": 50_000, "cache_creation_input_tokens": 400},
+           {"input_tokens": 3, "output_tokens": 200, "cache_read_input_tokens": 60_000, "cache_creation_input_tokens": 500}]
+    f = tmp_path / "s.jsonl"
+    f.write_text(json.dumps({"type": "assistant", "sessionId": "s", "cwd": "/p", "timestamp": "2026-12-09T10:00:00Z",
+                             "message": {"id": "m1", "model": "claude-x", "usage": {**zeros, "iterations": its}}}) + "\n")
+    r = read_usage(f)[0]
+    assert (r["input"], r["output"], r["cache_read"], r["cache_creation"]) == (5, 300, 110_000, 900)  # summed
+    assert context_used(f)["used"] == 3 + 60_000 + 500  # what's in the window now: the last iteration only
+
+
 def test_no_assistant_lines():
     assert read_usage(FX / "no_assistant.jsonl") == []
     assert context_used(FX / "no_assistant.jsonl") is None
