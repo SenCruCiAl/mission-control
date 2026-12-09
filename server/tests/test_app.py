@@ -76,10 +76,33 @@ def test_idle_events(client, env, event):
 
 
 def test_notification_needs_you_then_running(client, env):
-    c = hook(client, env, "Notification", message="Claude needs your permission to use Bash")
+    c = hook(client, env, "Notification", message="Claude needs your permission to use Bash",
+             notification_type="permission_prompt")
     assert c["status"] == "needs_you" and c["waiting_on"] == "Claude needs your permission to use Bash"
     c = hook(client, env, "PreToolUse", tool_name="Bash")
     assert c["status"] == "running" and c["waiting_on"] is None
+
+
+def test_idle_reminder_after_stop_is_not_needs_you(client, env):
+    hook(client, env, "UserPromptSubmit")
+    hook(client, env, "Stop")
+    c = hook(client, env, "Notification", message="Claude is waiting for your input")  # no type: inferred
+    assert c["status"] == "idle" and c["waiting_on"] is None
+    c = hook(client, env, "Notification", message="Claude is waiting for your input", notification_type="idle_prompt")
+    assert c["status"] == "idle"
+
+
+def test_permission_prompt_mid_turn_is_needs_you(client, env):
+    hook(client, env, "PreToolUse", tool_name="Bash")
+    c = hook(client, env, "Notification", message="Claude needs your permission to use Bash")  # no type: mid-turn
+    assert c["status"] == "needs_you" and c["waiting_on"] == "Claude needs your permission to use Bash"
+
+
+def test_first_event_notification_is_not_needs_you(client, env):
+    c = hook(client, env, "Notification", message="Claude Code login successful")
+    assert c["status"] == "idle"
+    c = hook(client, env, "Notification", sid="s2", message="Login ok", notification_type="auth_success")
+    assert c["status"] == "idle"
 
 
 def test_unknown_event_keeps_status(client, env):
@@ -91,7 +114,7 @@ def test_project_status_most_urgent(client, env):
     hook(client, env, "Stop", sid="a")
     hook(client, env, "UserPromptSubmit", sid="b")
     assert client.get("/api/projects/alpha").json()["status"] == "running"
-    c = hook(client, env, "Notification", sid="c", message="waiting")
+    c = hook(client, env, "Notification", sid="c", message="waiting", notification_type="permission_prompt")
     assert c["status"] == "needs_you" and c["waiting_on"] == "waiting"
     assert client.get("/api/projects/beta").json()["status"] == "idle"
 
@@ -175,7 +198,7 @@ def test_websocket_snapshot_and_push(client, env):
         snap = ws.receive_json()
         assert snap["type"] == "snapshot" and [c["id"] for c in snap["projects"]] == ["alpha", "beta"]
         assert set(snap["projects"][0]) == CARD_KEYS
-        hook(client, env, "Notification", message="hi")
+        hook(client, env, "Notification", message="hi", notification_type="permission_prompt")
         msg = ws.receive_json()
         assert msg["type"] == "project" and msg["project"]["status"] == "needs_you"
         (env["beta"] / "STATUS.md").write_text("## Current step\n1/2 — Go\n", encoding="utf-8")

@@ -27,6 +27,7 @@ _spec.loader.exec_module(kit)
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 RUNNING = {"UserPromptSubmit", "PreToolUse", "PostToolUse", "SubagentStart", "SubagentStop"}
 IDLE = {"SessionStart", "Stop", "SessionEnd"}
+NEEDS_YOU_TYPES = {"permission_prompt", "elicitation_dialog"}  # Notification types that wait on the user
 RANK = {"idle": 0, "opened": 1, "running": 2, "needs_you": 3}
 IDLE_AFTER = timedelta(minutes=30)
 TICK_SECONDS = 5
@@ -265,13 +266,18 @@ async def handle_hook(body) -> None:
         "VALUES (?,?,?,?,?,?,?,?,?)",
         (sid, p["id"], ev, _s(body.get("tool_name")), _s(ti.get("file_path")) or _s(ti.get("notebook_path")),
          _s(body.get("agent_id")), _s(body.get("agent_type")), _event_text(ev, body, ti, p["path"]), ts))
+    row = conn.execute("SELECT status, waiting_on FROM sessions WHERE session_id=?", (sid,)).fetchone()
+    keep = (row["status"], row["waiting_on"]) if row else ("idle", None)
     if ev == "Notification":
-        status, waiting = "needs_you", _s(body.get("message"))
+        # Claude also notifies when a finished chat sits idle (idle_prompt) or after a login (auth_success);
+        # only a permission/question prompt, or any notification that arrives mid-turn, means "needs you"
+        kind = _s(body.get("notification_type"))
+        asks = kind in NEEDS_YOU_TYPES if kind else bool(row and row["status"] in ("running", "needs_you"))
+        status, waiting = ("needs_you", _s(body.get("message"))) if asks else keep
     elif ev in RUNNING or ev in IDLE:
         status, waiting = ("running" if ev in RUNNING else "idle"), None
     else:  # unknown event: keep the session's status
-        row = conn.execute("SELECT status, waiting_on FROM sessions WHERE session_id=?", (sid,)).fetchone()
-        status, waiting = (row["status"], row["waiting_on"]) if row else ("idle", None)
+        status, waiting = keep
     conn.execute(
         "INSERT INTO sessions (session_id, project_id, status, waiting_on, transcript_path, started_at, last_event_at) "
         "VALUES (?,?,?,?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET project_id=excluded.project_id, "
