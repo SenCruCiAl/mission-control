@@ -33,6 +33,7 @@ IDLE_AFTER = timedelta(minutes=30)
 TICK_SECONDS = 5
 DEAD_GRACE_SECONDS = 10  # a session this fresh may not have written its ~/.claude/sessions file yet
 LIVE_TTL_SECONDS = 2
+PUSH_GAP = 0.25  # seconds between card pushes for one project
 BACKFILL_DAYS = 30
 # browsers send Origin; a page on any other site must not read the dashboard (non-browser clients send none)
 ALLOWED_ORIGINS = {f"http://{h}:{port}" for h in ("127.0.0.1", "localhost") for port in (4820, 5173)}
@@ -113,7 +114,7 @@ def _event_text(ev: str, body: dict, ti: dict, root: str) -> str | None:
     return None
 
 
-def _turn(sid: str, live: bool) -> dict:
+def _turn(sid: str, live: bool, transcript_path: str | None = None) -> dict:
     """The session's current turn: the task, the main agent's latest action, and every subagent it started."""
     conn = state["conn"]
     start = conn.execute("SELECT id, message FROM events WHERE session_id=? AND event='UserPromptSubmit' "
@@ -140,7 +141,7 @@ def _turn(sid: str, live: bool) -> dict:
     for a in agents.values():
         if not live:
             a["state"] = "done"
-        a["tokens"] = _agent_tokens(sid, a["agent_id"])
+        a["tokens"] = _agent_tokens(sid, a["agent_id"], transcript_path)
     return {"task": start["message"] if start else None, "now": now if live else None, "subagents": list(agents.values())}
 
 
@@ -148,12 +149,16 @@ _SAFE_ID = re.compile(r"[A-Za-z0-9_-]{1,80}")
 _agent_cache: dict = {}  # transcript path -> ((mtime, size), tokens)
 
 
-def _agent_tokens(sid: str, aid: str) -> int:
+def _agent_tokens(sid: str, aid: str, transcript_path: str | None = None) -> int:
     """Tokens a subagent has used so far, from its own transcript <session>/subagents/agent-<id>.jsonl."""
-    if not (_SAFE_ID.fullmatch(sid) and _SAFE_ID.fullmatch(aid)):  # ids go into a glob pattern
+    if not (_SAFE_ID.fullmatch(sid) and _SAFE_ID.fullmatch(aid)):  # ids go into a path / glob pattern
         return 0
     total = 0
-    for f in state["claude_dir"].glob(f"*/{sid}/subagents/agent-{aid}.jsonl"):
+    # <claude_dir>/<project>/<sid>.jsonl -> <claude_dir>/<project>/<sid>/subagents/agent-<aid>.jsonl;
+    # glob every project folder only when the session's transcript path is unknown
+    files = ([Path(transcript_path).with_suffix("") / "subagents" / f"agent-{aid}.jsonl"] if transcript_path
+             else state["claude_dir"].glob(f"*/{sid}/subagents/agent-{aid}.jsonl"))
+    for f in files:
         try:
             st = f.stat()
             key = (st.st_mtime_ns, st.st_size)
@@ -214,7 +219,8 @@ def card(p: dict) -> dict:
     latest = sessions[0][0] if sessions else None
     busy = [s for s, st in sessions if st in ("running", "needs_you")]
     focus = (busy or active or [latest])[0]  # the session whose turn the card describes
-    turn = _turn(focus["session_id"], bool(busy)) if focus else {"task": None, "now": None, "subagents": []}
+    turn = (_turn(focus["session_id"], bool(busy), focus["transcript_path"]) if focus
+            else {"task": None, "now": None, "subagents": []})
     sid = latest["session_id"] if latest else _last_transcript_session(p["id"])
     tokens, cache = _tokens_today(p["id"])
     return {
@@ -232,7 +238,34 @@ def card(p: dict) -> dict:
     }
 
 
+_pushed_at: dict[str, float] = {}
+_push_pending: set[str] = set()
+_bg: set = set()  # strong refs so delayed pushes aren't garbage-collected
+
+
 async def push(p: dict) -> None:
+    """Send the project's card to every browser. Nothing to do with no browser open; a card pushed under
+    PUSH_GAP ago gets one delayed push instead of a rebuild on every Pre/PostToolUse."""
+    if not state["clients"]:
+        return
+    wait = PUSH_GAP - (time.monotonic() - _pushed_at.get(p["id"], -PUSH_GAP))
+    if wait <= 0:
+        return await _push_now(p)
+    if p["id"] not in _push_pending:
+        _push_pending.add(p["id"])
+        t = asyncio.create_task(_push_after(p, wait))
+        _bg.add(t)
+        t.add_done_callback(_bg.discard)
+
+
+async def _push_after(p: dict, wait: float) -> None:
+    await asyncio.sleep(wait)
+    await _push_now(p)
+
+
+async def _push_now(p: dict) -> None:
+    _push_pending.discard(p["id"])
+    _pushed_at[p["id"]] = time.monotonic()
     msg = {"type": "project", "project": card(p)}
     for ws in list(state["clients"]):
         try:

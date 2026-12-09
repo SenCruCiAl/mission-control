@@ -173,6 +173,34 @@ def test_subagents(client, env):
     assert hook(client, env, "UserPromptSubmit", prompt="next")["subagents"] == []  # a new turn starts clean
 
 
+def test_subagent_tokens_found_next_to_transcript(client, env):
+    t = env["tmp"] / "elsewhere" / "s9.jsonl"  # outside claude_dir: only the direct path can find it
+    sub = t.with_suffix("") / "subagents"
+    sub.mkdir(parents=True)
+    (sub / "agent-b1.jsonl").write_text(assistant_line("y1", env["alpha"]))
+    assert appmod._agent_tokens("s9", "b1", str(t)) == 115
+    assert appmod._agent_tokens("s9", "b1") == 0          # no transcript path: glob fallback, nothing there
+    assert appmod._agent_tokens("s9", "missing", str(t)) == 0
+
+
+def test_push_does_nothing_without_a_browser(client, env, monkeypatch):
+    monkeypatch.setattr(appmod, "card", lambda p: (_ for _ in ()).throw(AssertionError("card built")))
+    client.portal.call(appmod.push, appmod.state["by_id"]["alpha"])
+
+
+def test_push_throttles_bursts(client, env, monkeypatch):
+    built = []
+    real = appmod.card
+    monkeypatch.setattr(appmod, "card", lambda p: built.append(p["id"]) or real(p))
+    with client.websocket_connect("/ws") as ws:
+        ws.receive_json()  # snapshot
+        for _ in range(5):  # a burst of tool calls
+            hook(client, env, "PreToolUse", tool_name="Bash")
+        pushes = [ws.receive_json() for _ in range(2)]  # one now, one delayed catch-up with the latest state
+        assert all(m["type"] == "project" for m in pushes)
+    assert built.count("alpha") <= 1 + 5 + 2  # snapshot + 5 hook() GETs + at most 2 pushes (unthrottled: 11)
+
+
 def test_main_activity_summaries(client, env):
     hook(client, env, "UserPromptSubmit", prompt="Ship it")
     c = hook(client, env, "PreToolUse", tool_name="Edit", tool_input={"file_path": str(env["alpha"] / "src" / "a.py")})
