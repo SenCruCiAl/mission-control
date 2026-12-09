@@ -27,6 +27,18 @@ def test_1m_window_by_model_or_peak():
     assert context_used(FX / "peaked.jsonl") == {"used": 50_000, "window": 1_000_000, "pct": 5}
 
 
+def test_context_window_setting(tmp_path, monkeypatch):
+    import json
+    f = tmp_path / "s.jsonl"
+    f.write_text(json.dumps({"type": "assistant", "message": {"id": "m", "model": "claude-opus-5-5", "usage": {
+        "input_tokens": 50_000, "cache_read_input_tokens": 100_000, "output_tokens": 10}}}) + "\n")
+    assert context_used(f)["pct"] == 75  # unset: the 200k guess
+    monkeypatch.setenv("MC_CONTEXT_WINDOW", "1000000")
+    assert context_used(f) == {"used": 150_000, "window": 1_000_000, "pct": 15}
+    monkeypatch.setenv("MC_CONTEXT_WINDOW", "not a number")
+    assert context_used(f)["window"] == 200_000
+
+
 def test_no_assistant_lines():
     assert read_usage(FX / "no_assistant.jsonl") == []
     assert context_used(FX / "no_assistant.jsonl") is None

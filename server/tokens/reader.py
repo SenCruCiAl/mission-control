@@ -1,5 +1,6 @@
 """Token usage from Claude Code jsonl transcripts (contract §5). Pure functions."""
 import json
+import os
 from pathlib import Path
 
 SMALL, BIG = 200_000, 1_000_000
@@ -19,6 +20,12 @@ def _assistant_lines(data: bytes):
 
 def _int(v) -> int:
     return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
+
+
+def _env_int(name: str) -> int:
+    """A positive integer setting, read at call time; 0 when unset or not a number."""
+    v = os.environ.get(name, "").strip().replace("_", "")
+    return int(v) if v.isdigit() else 0
 
 
 def _usage(m: dict) -> dict:
@@ -72,5 +79,6 @@ def context_used(jsonl_path: Path) -> dict | None:
     if last is None:
         return None
     used, model = last
-    window = BIG if "[1m]" in model or peak > SMALL else SMALL
+    # transcripts log the plain model id, so the window can't be read from them; MC_CONTEXT_WINDOW overrides the guess
+    window = _env_int("MC_CONTEXT_WINDOW") or (BIG if "[1m]" in model or peak > SMALL else SMALL)
     return {"used": used, "window": window, "pct": min(100, used * 100 // window)}
