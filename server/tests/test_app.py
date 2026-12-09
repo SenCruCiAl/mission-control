@@ -537,3 +537,19 @@ def test_pid_alive_never_kills():
     assert _pid_alive(os.getpid()) is True
     assert _pid_alive(os.getpid()) is True  # still here: the check did not terminate us
     assert _pid_alive(2_000_000_000) is False
+
+
+def test_prune_keeps_tables_bounded(tmp_path):
+    from server import db
+    conn = db.connect(str(tmp_path / "p.db"), [{"id": "a", "path": "C:/a", "group": "personal"}])
+    ago = lambda days: db.iso(datetime.now(timezone.utc) - timedelta(days=days))  # noqa: E731
+    for sid, days in (("old", 31), ("new", 1)):
+        conn.execute("INSERT INTO sessions (session_id, project_id, status, started_at, last_event_at) "
+                     "VALUES (?, 'a', 'idle', ?, ?)", (sid, ago(days), ago(days)))
+    for mid, days in (("m-old", 91), ("m-new", 89)):
+        conn.execute("INSERT INTO token_usage VALUES (?, 's', 'a', 'x', ?, 1, 1, 1, 1, 0)", (mid, ago(days)))
+    conn.commit()
+    db.prune(conn)
+    assert [r[0] for r in conn.execute("SELECT session_id FROM sessions")] == ["new"]
+    assert [r[0] for r in conn.execute("SELECT message_id FROM token_usage")] == ["m-new"]
+    conn.close()

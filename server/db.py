@@ -42,5 +42,10 @@ def connect(path: str, projects: list[dict]) -> sqlite3.Connection:
 
 
 def prune(conn: sqlite3.Connection) -> None:
-    conn.execute("DELETE FROM events WHERE ts < ?", (iso(datetime.now(timezone.utc) - timedelta(days=7)),))
+    """Keep the database small: events 7 days, token rows 90 days (the Token view shows at most 90),
+    sessions 30 days after their last event."""
+    ago = lambda days: iso(datetime.now(timezone.utc) - timedelta(days=days))  # noqa: E731
+    conn.execute("DELETE FROM events WHERE ts < ?", (ago(7),))
+    conn.execute("DELETE FROM token_usage WHERE ts < ?", (ago(90),))
+    conn.execute("DELETE FROM sessions WHERE last_event_at < ?", (ago(30),))
     conn.commit()
