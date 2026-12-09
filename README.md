@@ -112,6 +112,13 @@ Open **http://127.0.0.1:4820**
 
 > On Windows, double-click **Mission Control.url** (in the repo root, and also in `multi claude/`) to open the dashboard once the server is running.
 
+#### Context window size
+Claude Code's transcripts record the plain model id, not the size of its context window, so the context bar guesses 200k (or 1M once a chat has gone past 200k). If `/context` in a chat shows a different total, tell Mission Control the real size before starting the server, for example:
+```powershell
+$env:MC_CONTEXT_WINDOW = "400000"
+```
+For the start-at-login shortcut, set it once as a user environment variable instead: `setx MC_CONTEXT_WINDOW 400000`.
+
 #### Start it automatically at login (Windows, recommended)
 So the link never breaks, let Windows start the server hidden every time you log in. Run this once in PowerShell from the repo folder:
 ```powershell

@@ -49,6 +49,13 @@ export const MOCK_CARDS = [
     editing: [], subagents: [], tokens_today: 0, cache_read_today: 0, context_pct: null,
     resume_command: 'claude',
   },
+  {
+    id: 'portfolio-site', group: 'professional', path: 'C:\\Users\\you\\Projects\\portfolio-site',
+    status: 'opened', session_id: '7b9e4c10-0000', last_event_at: '2026-12-08T10:09:30Z', waiting_on: null,
+    task: 'Make the contact form accessible', now: null,
+    editing: [], subagents: [], tokens_today: 54000, cache_read_today: 610000, context_pct: 22,
+    resume_command: 'claude --resume 7b9e4c10-0000',
+  },
 ]
 
 // §7: a snapshot is the whole truth; a project message replaces one card (or adds a new one).

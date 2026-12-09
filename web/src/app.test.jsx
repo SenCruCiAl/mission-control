@@ -96,9 +96,9 @@ describe('Card', () => {
 
 describe('header totals', () => {
   it('counts statuses and sums tokens', () => {
-    expect(totals(MOCK_CARDS)).toEqual({ running: 2, waiting: 1, tokens: 412000 })
+    expect(totals(MOCK_CARDS)).toEqual({ running: 2, waiting: 1, tokens: 466000 })
     render(<Header cards={MOCK_CARDS} />)
-    expect(screen.getByText('412k')).toBeTruthy()
+    expect(screen.getByText('466k')).toBeTruthy()
   })
   it('formats tokens', () => {
     expect([formatTokens(0), formatTokens(999), formatTokens(186000), formatTokens(2410000)])

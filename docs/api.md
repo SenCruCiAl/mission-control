@@ -53,11 +53,13 @@ Each session's status combines its hook events with whether a Claude process has
 | Claude process for the chat | Last hook event | Status |
 |---|---|---|
 | none (and no event in the last 10 s) | any | `idle` |
-| open | Notification | `needs_you` (`waiting_on` = its `message`) |
+| open | Notification that waits on you (see below) | `needs_you` (`waiting_on` = its `message`) |
 | open | UserPromptSubmit, PreToolUse, PostToolUse, SubagentStart, SubagentStop (within 30 min) | `running` |
 | open | SessionStart, Stop, SessionEnd, or a turn quiet for 30 min (an Esc interrupt sends no Stop) | `opened` |
 
 Liveness comes from `~/.claude/sessions/<pid>.json` (`pid`, `sessionId`; the `.key` files beside them are never read), re-read at most every 2 s and on a 5 s tick that pushes changed cards. So a closed terminal shows `idle` within about 5 s. If that folder doesn't exist, the hook event alone decides (`opened` never appears) and 30 quiet minutes mean `idle`.
+
+**Which Notifications mean `needs_you`.** Claude Code also sends a Notification when a finished chat has sat idle for about a minute ("Claude is waiting for your input") and after a login. So a Notification sets `needs_you` only when its `notification_type` is `permission_prompt` or `elicitation_dialog`. Other types (`idle_prompt`, `auth_success`, ...) leave the status as it was. Without a `notification_type` (older Claude Code), it sets `needs_you` only if the chat was `running` or `needs_you` when it arrived.
 
 Project status is the most urgent of its sessions: `needs_you` > `running` > `opened` > `idle`.
 - **editing**: distinct `tool_input.file_path` values from Edit, Write, MultiEdit and NotebookEdit PreToolUse events since the session's last UserPromptSubmit. Shown only while the session isn't idle. Paths are made relative to the project.
@@ -218,7 +220,7 @@ Every folder Claude Code has run in, from the first `cwd` of the newest transcri
 Body `{"path": "...", "group": "personal|professional", "setup": false}`. Same logic as `kit/add_project.py` (one shared function). `setup` defaults to `false`: nothing is written inside the project folder unless it is `true` (then STATUS.md and the CLAUDE.md rule are added). The project goes live without a restart: it is watched, its transcripts are re-read, and every client gets a new `snapshot`. `400` with `detail` on a bad path, bad group or id clash.
 
 ### `POST /api/projects/{id}/open` → `200 {"ok": true}`
-Opens a new Windows Terminal window (or `cmd` if `wt` is missing) in the project folder running `claude --resume <latest session id>`, or a fresh `claude` when the project has no session yet. Body `{"session_id": "<uuid>"}` opens that chat instead; it must be one of the project's transcripts (else `404`). The terminal gets a clean environment: every `CLAUDE*` / `ANTHROPIC_*` variable is removed (a server started from inside another Claude Code session would otherwise pass on host-auth and child-session markers, which force a login and turn transcript saving off) and `CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1` is set. Fixed argument list, no shell; the session id must be a UUID. `404` unknown project, `400` if the launch fails. The UI falls back to copying `resume_command`.
+Opens a new Windows Terminal window (or `cmd` if `wt` is missing) in the project folder running `claude --resume <latest session id>`, or a fresh `claude` when the project has no session yet. Body `{"session_id": "<uuid>"}` opens that chat instead; it must be one of the project's transcripts (else `404`). The terminal gets a clean environment: every `CLAUDE*` / `ANTHROPIC_*` variable is removed (a server started from inside another Claude Code session would otherwise pass on host-auth and child-session markers, which force a login and turn transcript saving off) and `CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1` is set. Fixed argument list and the session id must be a UUID. Windows Terminal gets the folder as a plain argument (a `;` in the path is refused, because it splits a `wt` command line). The `cmd` fallback re-parses its command line, so there a path containing `& | ^ < > % "` is refused with `400` (rename the folder or install Windows Terminal). `404` unknown project, `400` if the launch fails. The UI falls back to copying `resume_command`.
 
 ### `GET /api/tokens?days=14` → `200`
 `[{"date": "2026-12-08", "project_id": "knee-exo", "tokens": 1400000, "cache_read": 18500000}]`, one row per local day and project, oldest first. `days` is clamped to 1–90.
