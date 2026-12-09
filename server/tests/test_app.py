@@ -398,6 +398,24 @@ def test_open_session_validates_inputs(tmp_path):
             open_session(path, sid)
 
 
+def test_cmd_fallback_refuses_shell_characters(tmp_path, monkeypatch):
+    from server import extra
+    launched = []
+    monkeypatch.setattr(extra.sys, "platform", "win32")
+    monkeypatch.setattr(extra.subprocess, "Popen", lambda argv, env=None: launched.append(argv))
+    monkeypatch.setattr(extra.shutil, "which", lambda name: None)  # no Windows Terminal: cmd fallback
+    rnd = tmp_path / "R&D"
+    rnd.mkdir()
+    with pytest.raises(ValueError, match="unsupported characters"):
+        extra.open_session(str(rnd), None)
+    assert launched == []
+    extra.open_session(str(tmp_path), None)  # a normal folder still launches
+    assert launched[0][:2] == ["cmd", "/c"] and str(tmp_path) in launched[0]
+    monkeypatch.setattr(extra.shutil, "which", lambda name: name)  # Windows Terminal never re-parses the path
+    extra.open_session(str(rnd), None)
+    assert launched[1][0] == "wt" and str(rnd) in launched[1]
+
+
 def test_tokens_and_events_endpoints(client, env):
     (env["claude"] / "a").mkdir()
     (env["claude"] / "a" / "s1.jsonl").write_text(assistant_line("t1", env["alpha"]))

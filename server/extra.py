@@ -8,6 +8,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+CMD_SPECIAL = set("&|^<>%\"")  # cmd.exe metacharacters, refused only on the cmd fallback
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
@@ -153,8 +154,11 @@ def open_session(path: str, session_id: str | None) -> None:
     wt = shutil.which("wt")
     if wt:
         subprocess.Popen([wt, "-w", "new", "-d", path, *cmd], env=env)
-    else:
-        subprocess.Popen(["cmd", "/c", "start", "", "/D", path, "cmd", "/k", *cmd], env=env)
+        return
+    # cmd re-parses its command line, so these characters in a folder name would run as commands
+    if any(ch in path for ch in CMD_SPECIAL):
+        raise ValueError("unsupported characters in project path; rename the folder or install Windows Terminal")
+    subprocess.Popen(["cmd", "/c", "start", "", "/D", path, "cmd", "/k", *cmd], env=env)
 
 
 def clean_env(base: dict | None = None) -> dict:
