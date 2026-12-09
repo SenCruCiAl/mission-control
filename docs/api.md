@@ -132,7 +132,7 @@ Parser rules: sections are split on `## ` headings (case-insensitive). `Current 
 The CLAUDE.md rule added to each project:
 > After finishing any step, update STATUS.md: move it out of "Current step", set the new current step, and update "Next steps" and "Blockers". Keep STATUS.md under 40 lines.
 
-`kit/add-project.py <path> --group personal|professional` (Python instead of .sh, so it runs the same on Windows):
+`kit/add_project.py <path> --group personal|professional` (Python instead of .sh, so it runs the same on Windows):
 1. Creates `STATUS.md` from `kit/STATUS.template.md` if it's missing.
 2. Appends the rule to `<path>/CLAUDE.md` if it's not already there.
 3. Adds or updates the entry in `projects.json`. The project id is the folder name.
@@ -215,7 +215,7 @@ Every folder Claude Code has run in, from the first `cwd` of the newest transcri
 ```
 
 ### `POST /api/projects` → `200` card
-Body `{"path": "...", "group": "personal|professional", "setup": false}`. Same logic as `kit/add-project.py` (one shared function). `setup` defaults to `false`: nothing is written inside the project folder unless it is `true` (then STATUS.md and the CLAUDE.md rule are added). The project goes live without a restart: it is watched, its transcripts are re-read, and every client gets a new `snapshot`. `400` with `detail` on a bad path, bad group or id clash.
+Body `{"path": "...", "group": "personal|professional", "setup": false}`. Same logic as `kit/add_project.py` (one shared function). `setup` defaults to `false`: nothing is written inside the project folder unless it is `true` (then STATUS.md and the CLAUDE.md rule are added). The project goes live without a restart: it is watched, its transcripts are re-read, and every client gets a new `snapshot`. `400` with `detail` on a bad path, bad group or id clash.
 
 ### `POST /api/projects/{id}/open` → `200 {"ok": true}`
 Opens a new Windows Terminal window (or `cmd` if `wt` is missing) in the project folder running `claude --resume <latest session id>`, or a fresh `claude` when the project has no session yet. Body `{"session_id": "<uuid>"}` opens that chat instead; it must be one of the project's transcripts (else `404`). The terminal gets a clean environment: every `CLAUDE*` / `ANTHROPIC_*` variable is removed (a server started from inside another Claude Code session would otherwise pass on host-auth and child-session markers, which force a login and turn transcript saving off) and `CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1` is set. Fixed argument list, no shell; the session id must be a UUID. `404` unknown project, `400` if the launch fails. The UI falls back to copying `resume_command`.

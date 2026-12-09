@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from server import app as appmod
+from server import cards
 
 CARD_KEYS = {"id", "group", "path", "status", "session_id", "last_event_at", "waiting_on", "step", "editing",
              "subagents", "tokens_today", "cache_read_today", "context_pct", "resume_command", "task", "now"}
@@ -178,20 +179,20 @@ def test_subagent_tokens_found_next_to_transcript(client, env):
     sub = t.with_suffix("") / "subagents"
     sub.mkdir(parents=True)
     (sub / "agent-b1.jsonl").write_text(assistant_line("y1", env["alpha"]))
-    assert appmod._agent_tokens("s9", "b1", str(t)) == 115
-    assert appmod._agent_tokens("s9", "b1") == 0          # no transcript path: glob fallback, nothing there
-    assert appmod._agent_tokens("s9", "missing", str(t)) == 0
+    assert cards._agent_tokens("s9", "b1", str(t)) == 115
+    assert cards._agent_tokens("s9", "b1") == 0          # no transcript path: glob fallback, nothing there
+    assert cards._agent_tokens("s9", "missing", str(t)) == 0
 
 
 def test_push_does_nothing_without_a_browser(client, env, monkeypatch):
-    monkeypatch.setattr(appmod, "card", lambda p: (_ for _ in ()).throw(AssertionError("card built")))
-    client.portal.call(appmod.push, appmod.state["by_id"]["alpha"])
+    monkeypatch.setattr(cards, "card", lambda p: (_ for _ in ()).throw(AssertionError("card built")))
+    client.portal.call(cards.push, appmod.state["by_id"]["alpha"])
 
 
 def test_push_throttles_bursts(client, env, monkeypatch):
     built = []
-    real = appmod.card
-    monkeypatch.setattr(appmod, "card", lambda p: built.append(p["id"]) or real(p))
+    real = cards.card
+    monkeypatch.setattr(cards, "card", lambda p: built.append(p["id"]) or real(p))
     with client.websocket_connect("/ws") as ws:
         ws.receive_json()  # snapshot
         for _ in range(5):  # a burst of tool calls
@@ -381,7 +382,7 @@ def test_post_guards(client, env):
 
 def test_open_session_launches_latest_session(client, env, monkeypatch):
     calls = []
-    monkeypatch.setattr(appmod.extra, "open_session", lambda path, sid: calls.append((path, sid)))
+    monkeypatch.setattr(appmod.launch, "open_session", lambda path, sid: calls.append((path, sid)))
     assert client.post("/api/projects/alpha/open", json={}).json() == {"ok": True}  # no session: fresh chat
     assert calls.pop() == (str(env["alpha"]), None)
     sid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
@@ -392,7 +393,7 @@ def test_open_session_launches_latest_session(client, env, monkeypatch):
 
 
 def test_chats_list_and_open_a_chosen_chat(client, env, monkeypatch):
-    d = appmod.extra.transcript_dir(env["claude"], str(env["alpha"]))
+    d = appmod.chats.transcript_dir(env["claude"], str(env["alpha"]))
     d.mkdir()
     a, b, c = ("11111111-1111-1111-1111-11111111111" + x for x in "abc")
     user = lambda t: json.dumps({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": t}]}})
@@ -408,7 +409,7 @@ def test_chats_list_and_open_a_chosen_chat(client, env, monkeypatch):
                                                                         (a, "Build the CAD model", False)]
     assert client.get("/api/projects/nope/chats").status_code == 404
     calls = []
-    monkeypatch.setattr(appmod.extra, "open_session", lambda path, sid: calls.append((path, sid)))
+    monkeypatch.setattr(appmod.launch, "open_session", lambda path, sid: calls.append((path, sid)))
     assert client.post("/api/projects/alpha/open", json={"session_id": a}).json() == {"ok": True}
     assert calls == [(str(env["alpha"]), a)]
     for bad in ["not-a-uuid", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", 5]:  # unknown or not this project's chat
@@ -417,13 +418,13 @@ def test_chats_list_and_open_a_chosen_chat(client, env, monkeypatch):
 
 
 def test_launch_env_drops_host_claude_variables():
-    from server.extra import clean_env
+    from server.launch import clean_env
     env = clean_env({"PATH": "p", "CLAUDE_CODE_CHILD_SESSION": "1", "ANTHROPIC_BASE_URL": "x", "CLAUDECODE": "1"})
     assert env == {"PATH": "p", "CLAUDE_CODE_FORCE_SESSION_PERSISTENCE": "1"}
 
 
 def test_open_session_validates_inputs(tmp_path):
-    from server.extra import open_session
+    from server.launch import open_session
     for path, sid in [(str(tmp_path), "not-a-uuid"), (str(tmp_path), "x; calc"), (str(tmp_path / "missing"),
                       "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"), ("C:/a;b", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")]:
         with pytest.raises(ValueError):
@@ -431,7 +432,7 @@ def test_open_session_validates_inputs(tmp_path):
 
 
 def test_cmd_fallback_refuses_shell_characters(tmp_path, monkeypatch):
-    from server import extra
+    from server import launch as extra
     launched = []
     monkeypatch.setattr(extra.sys, "platform", "win32")
     monkeypatch.setattr(extra.subprocess, "Popen", lambda argv, env=None: launched.append(argv))
@@ -533,7 +534,7 @@ def test_open_terminal_without_a_task_is_opened(client, env):
 
 def test_pid_alive_never_kills():
     import os
-    from server.extra import _pid_alive
+    from server.launch import _pid_alive
     assert _pid_alive(os.getpid()) is True
     assert _pid_alive(os.getpid()) is True  # still here: the check did not terminate us
     assert _pid_alive(2_000_000_000) is False

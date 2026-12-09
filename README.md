@@ -97,7 +97,7 @@ Easiest: start the server (step 5), open **+ Add project** in the sidebar and cl
 
 Or from the command line, once per project (use `--group personal` or `--group professional`):
 ```powershell
-.venv\Scripts\python.exe kit\add-project.py C:\path\to\my-project --group personal
+.venv\Scripts\python.exe kit\add_project.py C:\path\to\my-project --group personal
 ```
 It does three things, and running it twice changes nothing:
 1. creates `STATUS.md` in the project (never overwrites an existing one),
@@ -134,7 +134,7 @@ $s = (New-Object -ComObject WScript.Shell).CreateShortcut("$([Environment]::GetF
 5. New project? Open **+ Add project**, pick Personal or Professional, click **Add**. It appears immediately.
 
 ### Optional: `STATUS.md`
-The cards no longer show steps. If you still want a written plan in a project, `kit/add-project.py` (or the **Add STATUS.md + CLAUDE.md rule** box when adding from the UI) creates this file and asks Claude to keep it current:
+The cards no longer show steps. If you still want a written plan in a project, `kit/add_project.py` (or the **Add STATUS.md + CLAUDE.md rule** box when adding from the UI) creates this file and asks Claude to keep it current:
 ```markdown
 # STATUS
 ## Goal
@@ -156,10 +156,17 @@ Voice assistant that runs offline.
 
 ```
 mission-control/
-├── server/            FastAPI app: hooks, SQLite, watcher, WebSocket
+├── server/
+│   ├── app.py         routes, startup, the 5-second tick
+│   ├── hooks.py       hook intake and the status rules
+│   ├── cards.py       builds each project card and pushes it to the browser
+│   ├── ingest.py      reads changed transcripts into token rows
+│   ├── chats.py       each project's chats and every folder Claude has run in
+│   ├── launch.py      live-process checks and opening a chat in a terminal
+│   ├── history.py     token history and the event log
 │   └── tokens/        transcript (.jsonl) parser → tokens today + context %
-├── web/               React + Vite + React Flow dashboard
-├── kit/               STATUS.md template, CLAUDE.md rule, add-project.py
+├── web/               React + Vite dashboard
+├── kit/               add_project.py, STATUS.md template, CLAUDE.md rule
 ├── docs/api.md        the contract: tables, endpoints, rules
 └── multi claude/      shortcut to the local web app
 ```
@@ -174,7 +181,7 @@ cd web; npm test
 
 | Problem | Fix |
 |---|---|
-| Page is empty | Is the server running? Did you register projects **before** starting it? (Restart after `add-project.py`.) |
+| Page is empty | Is the server running? Did you register projects **before** starting it? (Restart after `add_project.py`.) |
 | "Disconnected" pill | The server stopped. Start it again; the page reconnects by itself. |
 | A card says RUNNING but nothing is running | Another window may have the same chat open (for example the Claude desktop app). Closing a terminal shows IDLE within about 5 seconds, because Mission Control checks every 5 s which chats have a live Claude process. |
 | The dashboard link stopped working | The server isn't running. Start it (step 5) or set up auto-start at login. |
